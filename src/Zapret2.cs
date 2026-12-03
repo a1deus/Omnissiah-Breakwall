@@ -28,7 +28,12 @@ internal static class Zapret2
         { "tls_google", "tls_clienthello_www_google_com.bin" }, { "tls_sferum", "tls_clienthello_www_sferum_ru.bin" },
         { "tls_4pda", "tls_clienthello_4pda_to.bin" }, { "tls_mail", "tls_clienthello_sochi_park.bin" },
         { "tls_steamchat", "zapret2/tls_clienthello_steam_chat_com.bin" },
-        { "tls_teamspeak", "zapret2/tls_clienthello_teamspeak_com.bin" }
+        { "tls_teamspeak", "zapret2/tls_clienthello_teamspeak_com.bin" },
+        { "quic_google2", "quic_initial_www_google_com_2.bin" },
+        { "quic_google3", "quic_initial_www_google_com_3.bin" },
+        { "tls_google2", "tls_clienthello_www_google_com_2.bin" },
+        { "tls_google3", "tls_clienthello_www_google_com_3.bin" },
+        { "quic_trueconf", "quic_initial_trueconf_ru.bin" }
     };
 
     internal static IEnumerable<string> RequiredFiles
@@ -36,7 +41,7 @@ internal static class Zapret2
         get
         {
             return BlobFiles.Values.Select(file => Path.Combine("engine", file.Replace('/', Path.DirectorySeparatorChar)))
-                .Concat(new[] { "zapret-lib.lua", "zapret-antidpi.lua", "zapret-auto.lua" }
+                .Concat(new[] { "zapret-lib.lua", "zapret-antidpi.lua", "zapret-auto.lua", "quic-upgrade.lua" }
                     .Select(file => Path.Combine("engine", "zapret2", file)))
                 .Concat(new[] { "Zapret2Exp", "Zapret2DoubleFake" }.Select(name => Path.Combine("profiles", "game-zapret2", name + ".args")))
                 .Concat(new[] { "Zapret2TlsClone", "Zapret2TlsCircular" }.Select(name => Path.Combine("profiles", "game-tls-zapret2", name + ".args")))
@@ -143,10 +148,13 @@ internal static class Zapret2
         var blobs = BlobFiles.Where(pair => Regex.IsMatch(body,
                 @"(?:blob|seqovl_pattern|pattern|fallback)=" + Regex.Escape(pair.Key) + @"(?=[:\s]|$)"))
             .Select(pair => "--blob=" + pair.Key + ":@" + QuotePath(engine, pair.Value));
-        var lua = new[] { "zapret-lib.lua", "zapret-antidpi.lua", "zapret-auto.lua" }
+        var luaFiles = new List<string> { "zapret-lib.lua", "zapret-antidpi.lua", "zapret-auto.lua" };
+        if (body.Contains("--lua-desync=quic_upgrade")) luaFiles.Add("quic-upgrade.lua");
+        var lua = luaFiles
             .Select(file => "--lua-init=@" + QuotePath(bundle, file));
+        var inlineBlobs = Regex.IsMatch(body, @"(?:blob|pattern|fallback)=zero4(?=[:\s]|$)") ? " --blob=zero4:0x00000000" : "";
         return capture + " --wf-tcp-empty=0 --ctrack-disable=0 --wf-priority=10 --wf-raw-filter=\"" +
-            string.Join(" or ", scopes) + "\" " + string.Join(" ", lua) + " " + string.Join(" ", blobs) + " " + body;
+            string.Join(" or ", scopes) + "\" " + string.Join(" ", lua) + " " + string.Join(" ", blobs) + inlineBlobs + " " + body;
     }
 
     private static void AddDiscordWebRules(List<string> rules, string profiles,
@@ -181,6 +189,10 @@ internal static class Zapret2
         var core = HostList(profiles, "youtube-core.txt") + exclusions;
         var other = HostList(profiles, "youtube.txt") + exclusions;
         var both = HostList(profiles, "youtube-core.txt") + HostList(profiles, "youtube.txt") + exclusions;
+        // Upstream's video profile must precede its general Google TLS rule.
+        if (imported != null && !string.IsNullOrEmpty(imported.Video))
+            rules.Add(WebRule("youtube-video-tls", "tcp", "443", "tls",
+                " --hostlist-domains=googlevideo.com" + exclusions, imported.Video));
         if (native)
             rules.Add(ReadRules(profiles, "service-zapret2", selection.BuiltIn.ToString()).Replace("{exclude}", exclusions));
         else if (imported != null)
@@ -191,7 +203,12 @@ internal static class Zapret2
             rules.Add(WebRule("youtube-other-tls", "tcp", "443", "tls", other, WithIpId(GoogleSplit)));
         }
         if (imported != null)
+        {
+            if (!string.IsNullOrEmpty(imported.VideoQuic))
+                rules.Add(WebRule("youtube-video-quic", "udp", "443", "quic",
+                    " --hostlist-domains=googlevideo.com" + exclusions, imported.VideoQuic));
             rules.Add(WebRule("youtube-quic", "udp", "443", "quic", both, imported.IpQuic));
+        }
         else
         {
             rules.Add(WebRule("youtube-core-quic", "udp", "443", "quic", core,
@@ -314,6 +331,11 @@ internal static class Zapret2
             case Strategy.FlowsealLongTen: recipe = GameFake("active_game", 10, 4); break;
             case Strategy.FlowsealLongFourteen: recipe = GameFake("active_game", 14, 3); break;
             case Strategy.FlowsealDualFour: recipe = GameFake("quic_4pda,active_game", 5, 4); break;
+            // Hellcat-95 legacy cutoffs n2/n4 are exclusive; native -nN is inclusive.
+            // Keep its TrueConf template separate from the existing ACTIVE_GAME.
+            case Strategy.HellcatTrueconfShort: recipe = GameFake("quic_trueconf", 12, 1); break;
+            case Strategy.HellcatTrueconfMedium: recipe = GameFake("quic_trueconf", 8, 3); break;
+            case Strategy.HellcatTrueconfDual: recipe = GameFake("quic_4pda,quic_trueconf", 5, 3); break;
             default: throw new ArgumentOutOfRangeException("strategy");
         }
         return "--name=" + name + " --filter-udp=" + ports + ipsets + " " + recipe;
@@ -327,7 +349,22 @@ internal static class Zapret2
 
     private static void AddWarpRules(List<string> rules, string profiles, WarpStrategy strategy)
     {
-        if (strategy >= WarpStrategy.Circular && strategy <= WarpStrategy.DoubleFakeTimestamp)
+        if (strategy >= WarpStrategy.MasqueGooglePadding && strategy <= WarpStrategy.MasqueTlsSplit)
+        {
+            var tls = strategy == WarpStrategy.MasqueTlsSplit ? DsStrategy.Get("FLOW200_FAKE_TLS_AUTO_ALT").Web : StandardTls;
+            rules.Add(WebRule("warp-domain-tls", "tcp", "443", "tls", HostList(profiles, "warp.txt"), tls));
+            rules.Add(WebRule("warp-api-masque-tls", "tcp", "443", "tls", IpSet(profiles, MasqueIps) + IpSet(profiles, ApiIps), tls));
+            var quic = strategy == WarpStrategy.MasqueGooglePadding ?
+                "--payload=quic_initial --lua-desync=fake:blob=quic_google2:repeats=6 " +
+                "--lua-desync=fake:blob=quic_google3:repeats=1 --lua-desync=udplen:increment=32:min=1200:max=1300" :
+                strategy == WarpStrategy.MasqueGoogleUpgrade ?
+                "--payload=quic_initial --lua-desync=fake:blob=quic_google:repeats=5 --lua-desync=quic_upgrade" :
+                strategy == WarpStrategy.MasqueRutubeUpgrade ?
+                "--payload=quic_initial --lua-desync=fake:blob=quic_rutube:repeats=5 --lua-desync=quic_upgrade" : Quic(6);
+            rules.Add(WebRule("warp-masque-quic", "udp", MasquePorts, "quic", IpSet(profiles, MasqueIps), "--out-range=-n7 " + quic));
+            rules.Add(WebRule("warp-domain-quic", "udp", "443", "quic", HostList(profiles, "warp.txt"), "--out-range=-n7 " + quic));
+        }
+        else if (strategy >= WarpStrategy.Circular && strategy <= WarpStrategy.DoubleFakeTimestamp)
             rules.Add(ReadRules(profiles, "warp-zapret2", strategy.ToString()));
         else
         {

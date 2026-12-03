@@ -15,7 +15,8 @@ internal enum Strategy
     ActiveGameShortTen, ActiveGameMediumFourteen, ActiveGameMediumTen,
     ActiveGameSix, ActiveGameEight, ActiveGameFour, None,
     Zapret2Circular, Zapret2Exp, Zapret2DoubleFake,
-    DbankShort, ActiveGameMinimal, TlsSmallOverlap, TlsMd5Disorder, Zapret2TlsClone, Zapret2TlsCircular, FlowsealLongTen, FlowsealLongFourteen, FlowsealDualFour
+    DbankShort, ActiveGameMinimal, TlsSmallOverlap, TlsMd5Disorder, Zapret2TlsClone, Zapret2TlsCircular, FlowsealLongTen, FlowsealLongFourteen, FlowsealDualFour,
+    HellcatTrueconfShort, HellcatTrueconfMedium, HellcatTrueconfDual
 }
 internal enum ServiceStrategy
 {
@@ -25,7 +26,8 @@ internal enum ServiceStrategy
 internal enum WarpStrategy
 {
     Standard, QuicBurst, MasqueTls, None,
-    Circular, CircularStun, DoubleFakeSequence, DoubleFakeSteam, DoubleFakeTimestamp
+    Circular, CircularStun, DoubleFakeSequence, DoubleFakeSteam, DoubleFakeTimestamp,
+    MasqueGooglePadding, MasqueGoogleUpgrade, MasqueRutubeUpgrade, MasqueTlsSplit
 }
 
 internal sealed class Engine : IDisposable

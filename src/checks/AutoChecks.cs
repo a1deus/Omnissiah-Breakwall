@@ -224,7 +224,7 @@ public sealed class AutoCheckRunner : MarshalByRefObject
             var groups=Field<Dictionary<AutoGroup,CheckBox>>(window,"autoGroups");
             var run=Field<Button>(window,"runAuto");
             Need(groups.Count==5&&groups.Values.All(option=>!option.Checked)&&!run.Enabled,"Empty selection must disable start");
-            var expected=new Dictionary<AutoGroup,int>{{AutoGroup.Darktide,26},{AutoGroup.SpaceMarine2,26},{AutoGroup.Youtube,12},{AutoGroup.Discord,13},{AutoGroup.Warp,8}};
+            var expected=new Dictionary<AutoGroup,int>{{AutoGroup.Darktide,29},{AutoGroup.SpaceMarine2,29},{AutoGroup.Youtube,17},{AutoGroup.Discord,17},{AutoGroup.Warp,12}};
             foreach(var group in groups.Keys.ToArray()) {
                 groups[group].Checked=true;Need(run.Enabled,"Checked group must enable start");
                 Need(!Field<Label>(window,"autoStatus").Text.StartsWith("Отметьте"),"Selected group still asks for a checkbox");
@@ -244,7 +244,7 @@ public sealed class AutoCheckRunner : MarshalByRefObject
                 groups[group].Checked=false;
             }
             foreach(var option in groups.Values)option.Checked=true;
-            Need(((List<AutoCandidate>)Call(window,"AutoCandidates")).Count==85,"Full catalog size");
+            Need(((List<AutoCandidate>)Call(window,"AutoCandidates")).Count==104,"Full catalog size");
             foreach(var option in groups.Values)option.Checked=false;
             groups[AutoGroup.Darktide].Checked=true;
             var fakeSession=new FakeSession();var selector=new AutoSelector(fakeSession,new FakeProbe());
@@ -252,8 +252,8 @@ public sealed class AutoCheckRunner : MarshalByRefObject
             Call(window,"ShowPage",Field<Panel>(window,"autoPage"));
             Render(window,"autoselect-empty.png");
             Wait((Task)Call(window,"RunAutoSelection"));
-            Need(Field<AutoProgressBar>(window,"autoProgress").Value==100&&fakeSession.Starts==26,"UI run/progress");
-            var rows=Field<FlowLayoutPanel>(window,"autoResults");Need(rows.Controls.Count==26,"Passed results missing");
+            Need(Field<AutoProgressBar>(window,"autoProgress").Value==100&&fakeSession.Starts==29,"UI run/progress");
+            var rows=Field<FlowLayoutPanel>(window,"autoResults");Need(rows.Controls.Count==29,"Passed results missing");
             var previous=Field<object>(window,"spaceMarineStrategy").GetType().GetProperty("Selected").GetValue(Field<object>(window,"spaceMarineStrategy"),null).ToString();
             var chosen=selector.Results[4].Candidate;
             var buttons=Field<List<Button>>(window,"autoApplyButtons");buttons[4].PerformClick();

@@ -37,13 +37,16 @@ public sealed class CheckRunner : MarshalByRefObject
         "None","Standard","Alternate","FlowAlt2","FlowAlt3","FlowExp","FlowSimpleAlt2","Combined","FlowAlt12","CommunityAlt10",
         "ActiveGameShortTen","ActiveGameMediumFourteen","ActiveGameMediumTen","ActiveGameSix","ActiveGameEight","ActiveGameFour",
         "Zapret2Exp","Zapret2DoubleFake","DbankShort","ActiveGameMinimal","TlsSmallOverlap","TlsMd5Disorder","Zapret2TlsClone","Zapret2TlsCircular",
-        "FlowsealLongTen","FlowsealLongFourteen","FlowsealDualFour"
+        "FlowsealLongTen","FlowsealLongFourteen","FlowsealDualFour","HellcatTrueconfShort","HellcatTrueconfMedium","HellcatTrueconfDual"
     };
     readonly string[] discord = { "None","Standard","BadSequence","TimestampFake","HostSplit","TimestampOverlap","SimpleFake","SniSplit",
-        "DS:ALT12","DS:ALT13","DS:EXP","AlternateTls","Zapret2DiscordExp","Zapret2DiscordCircular" };
+        "DS:ALT12","DS:ALT13","DS:EXP","AlternateTls","Zapret2DiscordExp","Zapret2DiscordCircular",
+        "DS:FLOW200_ALT14","DS:FLOW200_FAKE_TLS_AUTO_ALT4","DS:FLOW200_FAKE_TLS_AUTO_ALT3","DS:FLOW200_FAKE_TLS_AUTO_ALT" };
     readonly string[] youtube = { "None","Standard","TimestampFake","HostSplit","TimestampOverlap","SimpleFake","SniSplit",
-        "DS:GENERAL","DS:ALT11","DS:ALT12","DS:SIMPLE FAKE ALT2","Zapret2YoutubeCircular","Zapret2YoutubeExp" };
-    readonly string[] warps = { "None","Standard","QuicBurst","MasqueTls","Circular","CircularStun","DoubleFakeSequence","DoubleFakeSteam","DoubleFakeTimestamp" };
+        "DS:GENERAL","DS:ALT11","DS:ALT12","DS:SIMPLE FAKE ALT2","Zapret2YoutubeCircular","Zapret2YoutubeExp",
+        "DS:FLOW200_ALT14","DS:FLOW200_FAKE_TLS_AUTO_ALT4","DS:FLOW200_ALT13","DS:FLOW200_EXP","DS:FLOW200_FAKE_TLS_AUTO_ALT3" };
+    readonly string[] warps = { "None","Standard","QuicBurst","MasqueTls","Circular","CircularStun","DoubleFakeSequence","DoubleFakeSteam","DoubleFakeTimestamp",
+        "MasqueGooglePadding","MasqueGoogleUpgrade","MasqueRutubeUpgrade","MasqueTlsSplit" };
 
     public void Run(string[] args)
     {
@@ -90,7 +93,7 @@ public sealed class CheckRunner : MarshalByRefObject
     void Configurations()
     {
         var count=0; var longest=0;
-        var lua=string.Join("\n",new[]{"zapret-lib.lua","zapret-antidpi.lua","zapret-auto.lua"}
+        var lua=string.Join("\n",new[]{"zapret-lib.lua","zapret-antidpi.lua","zapret-auto.lua","quic-upgrade.lua"}
             .Select(file=>File.ReadAllText(Path.Combine(root,"engine","zapret2",file))));
         var functions=new HashSet<string>(Regex.Matches(lua,@"\bfunction\s+(\w+)\s*\(").Cast<Match>().Select(m=>m.Groups[1].Value));
         foreach(var c in Cases(true)) {
@@ -99,9 +102,11 @@ public sealed class CheckRunner : MarshalByRefObject
             Need(a!=null&&!a.Contains("--dpi-desync")&&!a.Contains("{")&&!a.Contains("}"),"Legacy or unresolved command");
             Need(a.Length+root.Length+128<32767,"Windows command-line limit"); longest=Math.Max(longest,a.Length);
             Need(a.Contains("--wf-tcp-in=")&&a.Contains("--wf-tcp-out="),"TCP capture lost");
+            Need(a.Contains("--wf-tcp-empty=0")&&!a.Contains("wssize")&&!a.Contains("--ipcache-hostname"),"Unrequested WS behavior enabled");
+            Need(!a.Contains("--lua-desync=quic_upgrade")||a.Contains("/quic-upgrade.lua\""),"QUIC helper not loaded");
             foreach(Match call in Regex.Matches(a,@"--lua-desync=(\w+)"))
                 Need(functions.Contains(call.Groups[1].Value),"Missing Lua function: "+call.Value);
-            var loaded=new HashSet<string>(Regex.Matches(a,@"--blob=(\w+):@").Cast<Match>().Select(m=>m.Groups[1].Value));
+            var loaded=new HashSet<string>(Regex.Matches(a,@"--blob=(\w+):").Cast<Match>().Select(m=>m.Groups[1].Value));
             loaded.UnionWith(new[]{"fake_default_tls","fake_default_wireguard","ch_clone"});
             foreach(Match reference in Regex.Matches(a,@"(?:blob|seqovl_pattern|pattern|fallback)=(\w+)"))
                 Need(loaded.Contains(reference.Groups[1].Value),"Missing blob import: "+reference.Value);
@@ -124,10 +129,21 @@ public sealed class CheckRunner : MarshalByRefObject
                 }
             } else Need(!names.Any(n=>n.StartsWith("space-marine-2-")),"Disabled SM profile");
             if(c[2]=="None") Need(!names.Any(n=>n.StartsWith("warp-")),"Disabled WARP profile");
+            else if(c[2].StartsWith("Masque",StringComparison.Ordinal)&&c[2]!="MasqueTls") {
+                var masque=rules.First(r=>r.Contains("--name=warp-masque-quic "));
+                Need(masque.Contains("--filter-udp=443,500,1701,4500,4443,8443,8095")&&masque.Contains("--filter-l7=quic")&&masque.Contains("warp-masque.txt"),"New WARP escaped MASQUE scope");
+                var wireguard=rules.First(r=>r.Contains("--name=warp-wireguard "));
+                Need(wireguard.Contains("wireguard_initiation")&&!wireguard.Contains("udplen")&&!wireguard.Contains("quic_upgrade"),"MASQUE recipe applied to WireGuard");
+            }
             if(c[3]=="None") Need(!names.Any(n=>n.StartsWith("discord-")),"Disabled Discord profile");
             if(c[4]=="None") Need(!names.Any(n=>n.StartsWith("youtube-")),"Disabled YouTube profile");
             if(c[3]!="None"&&c[4]!="None")foreach(var rule in rules.Where(r=>r.Contains("--name=youtube-")))
                 Need(rule.Contains("--hostlist-exclude=\"")&&rule.Contains("/discord.txt\""),"YouTube steals Discord hostname");
+            if(c[4].StartsWith("DS:FLOW200_",StringComparison.Ordinal)) {
+                Need(Array.IndexOf(names,"youtube-video-quic")<Array.IndexOf(names,"youtube-quic")&&Array.IndexOf(names,"youtube-video-quic")>=0,"Video QUIC profile order");
+                if(c[4]=="DS:FLOW200_ALT13"||c[4]=="DS:FLOW200_EXP")
+                    Need(Array.IndexOf(names,"youtube-video-tls")>=0&&Array.IndexOf(names,"youtube-video-tls")<Array.IndexOf(names,"youtube-tls"),"Video TLS profile order");
+            }
         }
         foreach(var item in new[]{new[]{"Standard","-n1"},new[]{"Alternate","-n3"},new[]{"FlowAlt2","-n1"},new[]{"FlowSimpleAlt2","-n2"},
             new[]{"ActiveGameSix","-n4"},new[]{"FlowsealLongTen","-n4"},new[]{"FlowsealLongFourteen","-n3"},new[]{"FlowsealDualFour","-n4"}}) {
@@ -135,6 +151,25 @@ public sealed class CheckRunner : MarshalByRefObject
             Need(rule.Contains("--out-range="+item[1]+" "),"Packet cutoff changed: "+item[0]);
         }
         Need(Arguments("Zapret2Circular","None","None","None","None")==Arguments("ActiveGameEight","None","None","None","None"),"Merged game alias differs");
+        foreach(var recipe in new[]{new[]{"HellcatTrueconfShort","12","1"},new[]{"HellcatTrueconfMedium","8","3"},new[]{"HellcatTrueconfDual","5","3"}})
+            foreach(var sm in new[]{false,true}) {
+                var a=Arguments(sm?"None":recipe[0],sm?recipe[0]:"None","None","None","None");
+                var rule=a.Split(new[]{" --new "},StringSplitOptions.None).Last();
+                Need(rule.Contains("--out-range=-n"+recipe[2]+" --payload=all")&&rule.Contains("fake:blob=quic_trueconf:repeats="+recipe[1]+":payload=all"),"Hellcat recipe/cutoff mismatch");
+                Need(rule.Contains("fake:blob=quic_4pda:repeats=5:payload=all")== (recipe[0]=="HellcatTrueconfDual"),"Hellcat mixed recipe mismatch");
+                Need(!rule.Contains("blob=active_game"),"Hellcat uses old shared game blob");
+                var standard=Arguments(sm?"None":"Standard",sm?"Standard":"None","None","None","None");
+                var web=a.Split(new[]{" --new "},StringSplitOptions.None).Skip(1).Reverse().Skip(1).Reverse();
+                var standardWeb=standard.Split(new[]{" --new "},StringSplitOptions.None).Skip(1).Reverse().Skip(1).Reverse();
+                Need(web.SequenceEqual(standardWeb),"Hellcat changed game web rules");
+            }
+        var required=(IEnumerable<string>)app.GetType("Zapret2").GetProperty("RequiredFiles",BindingFlags.Static|BindingFlags.NonPublic).GetValue(null,null);
+        Need(required.Contains(Path.Combine("engine","quic_initial_trueconf_ru.bin")),"TrueConf absent from updater dependencies");
+        using(var hash=System.Security.Cryptography.SHA256.Create()) {
+            var digest=BitConverter.ToString(hash.ComputeHash(File.ReadAllBytes(Path.Combine(root,"engine","quic_initial_trueconf_ru.bin")))).Replace("-","");
+            Need(digest=="86FBDC33D2B733AEC6F1008319407604BA632EC353AD668C4E66396D49CDB408","TrueConf differs from verified donor");
+        }
+        Need(!Arguments("Standard","None","None","None","None").Contains("quic_trueconf"),"New blob imported by old strategy");
         Console.WriteLine("CONFIGURATIONS "+count+"; MAX ARGUMENT LENGTH "+longest);
     }
     void PickerMigration()
@@ -147,12 +182,12 @@ public sealed class CheckRunner : MarshalByRefObject
             foreach(var field in new[]{"darktideStrategy","spaceMarineStrategy","discordStrategy","youtubeStrategy","warpStrategy"}) {
                 var picker=main.GetField(field,InstancePrivate).GetValue(window); var type=picker.GetType();
                 var options=(ListBox)type.GetField("options",InstancePrivate).GetValue(picker);
-                var expected=field=="darktideStrategy"||field=="spaceMarineStrategy"?27:field=="discordStrategy"?14:field=="youtubeStrategy"?13:9;
+                var expected=field=="darktideStrategy"||field=="spaceMarineStrategy"?30:field=="discordStrategy"?18:field=="youtubeStrategy"?18:13;
                 Need(options.Items.Count==expected,"Wrong picker count: "+field);
                 var ids=field=="darktideStrategy"||field=="spaceMarineStrategy"?games:field=="discordStrategy"?discord:field=="youtubeStrategy"?youtube:warps;
                 foreach(var id in ids) { type.GetMethod("Restore").Invoke(picker,new object[]{id});
                     Need(type.GetProperty("Selected").GetValue(picker,null).ToString()==id,"Preference ID lost: "+id); }
-                if(expected==27)foreach(var alias in new[]{"Zapret2Circular","FlowAlt7","DS:ALT5"}) {
+                if(expected==30)foreach(var alias in new[]{"Zapret2Circular","FlowAlt7","DS:ALT5"}) {
                     type.GetMethod("Restore").Invoke(picker,new object[]{alias});
                     var actual=type.GetProperty("Selected").GetValue(picker,null).ToString();
                     Need(actual==(alias=="Zapret2Circular"?"ActiveGameEight":alias=="FlowAlt7"?"FlowAlt2":"ActiveGameMediumFourteen"),"Alias migration failed");
@@ -171,6 +206,12 @@ public sealed class CheckRunner : MarshalByRefObject
             var page=(Panel)main.GetField("strategiesPage",InstancePrivate).GetValue(window);
             main.GetMethod("ShowPage",InstancePrivate).Invoke(window,new object[]{page}); Application.DoEvents();
             using(var picture=new Bitmap(window.Width,window.Height)) { window.DrawToBitmap(picture,new Rectangle(Point.Empty,picture.Size)); picture.Save(Path.Combine(scratch,"strategies-window.png")); }
+            var about=(Panel)main.GetField("aboutPage",InstancePrivate).GetValue(window);
+            main.GetMethod("ShowPage",InstancePrivate).Invoke(window,new object[]{about}); Application.DoEvents();
+            var authors=about.Controls.OfType<Panel>().Single(card=>card.AccessibleName=="Авторы источников");
+            var links=authors.Controls.OfType<LinkLabel>().ToArray();
+            Need(links.Length==4&&links.Last().Text=="Hellcat-95"&&links.Last().Bottom<authors.Height,"Hellcat attribution missing/clipped");
+            using(var picture=new Bitmap(window.Width,window.Height)) { window.DrawToBitmap(picture,new Rectangle(Point.Empty,picture.Size)); picture.Save(Path.Combine(scratch,"about-window.png")); }
             window.Hide();
         }
         Console.WriteLine("PICKERS AND PREFERENCE ALIASES OK");
@@ -261,6 +302,15 @@ public sealed class CheckRunner : MarshalByRefObject
         try { update.GetMethod("ExtractPackage",StaticPrivate).Invoke(null,new object[]{broken,Path.Combine(scratch,"broken-payload")}); }
         catch(TargetInvocationException error) { rejected=error.InnerException is InvalidDataException; }
         Need(rejected,"Incomplete package accepted");
+        foreach(var dependency in new[]{"engine/quic_initial_www_google_com_2.bin","engine/quic_initial_www_google_com_3.bin",
+            "engine/tls_clienthello_www_google_com_2.bin","engine/tls_clienthello_www_google_com_3.bin","engine/zapret2/quic-upgrade.lua","engine/quic_initial_trueconf_ru.bin"}) {
+            var missing=Path.Combine(scratch,"missing-"+Path.GetFileName(dependency)+".zip"); File.Copy(zip,missing);
+            using(var archive=ZipFile.Open(missing,ZipArchiveMode.Update)) { archive.GetEntry(dependency).Delete(); }
+            rejected=false;
+            try { update.GetMethod("ExtractPackage",StaticPrivate).Invoke(null,new object[]{missing,Path.Combine(scratch,"missing-"+Path.GetFileName(dependency))}); }
+            catch(TargetInvocationException error) { rejected=error.InnerException is InvalidDataException; }
+            Need(rejected,"Missing Flowseal 2.0 dependency accepted: "+dependency);
+        }
         // Keep path traversal protection in the new package layout.
         var traversal=Path.Combine(scratch,"traversal.zip");
         using(var archive=ZipFile.Open(traversal,ZipArchiveMode.Create)) using(var writer=new StreamWriter(archive.CreateEntry("../escape.txt").Open())) writer.Write("bad");

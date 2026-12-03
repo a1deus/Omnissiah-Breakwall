@@ -311,6 +311,10 @@ internal sealed partial class MainWindow : Form
         discordStrategy.AddNumbered("DS", "Discord", ServiceStrategy.AlternateTls, "альтернативный TLS", "LegacyAlternateTls");
         discordStrategy.AddNumbered("DS", "Discord", ServiceStrategy.Zapret2DiscordExp, "копия ClientHello");
         discordStrategy.AddNumbered("DS", "Discord", ServiceStrategy.Zapret2DiscordCircular, "смена TLS-схемы");
+        discordStrategy.AddImportedStrategy("DS", "Discord", "FLOW200_ALT14");
+        discordStrategy.AddImportedStrategy("DS", "Discord", "FLOW200_FAKE_TLS_AUTO_ALT4");
+        discordStrategy.AddImportedStrategy("DS", "Discord", "FLOW200_FAKE_TLS_AUTO_ALT3");
+        discordStrategy.AddImportedStrategy("DS", "Discord", "FLOW200_FAKE_TLS_AUTO_ALT");
         discordStrategy.Restore(ServiceStrategy.Standard.ToString());
 
         youtubeStrategy.Add(ServiceStrategy.Standard, "YT01 - YouTube · основной");
@@ -325,6 +329,11 @@ internal sealed partial class MainWindow : Form
         youtubeStrategy.AddImportedStrategy("YT", "YouTube", "SIMPLE FAKE ALT2", true, "DS:ALT10");
         youtubeStrategy.AddNumbered("YT", "YouTube", ServiceStrategy.Zapret2YoutubeCircular, "смена TLS-схемы");
         youtubeStrategy.AddNumbered("YT", "YouTube", ServiceStrategy.Zapret2YoutubeExp, "перестановка частей TLS");
+        youtubeStrategy.AddImportedStrategy("YT", "YouTube", "FLOW200_ALT14", true);
+        youtubeStrategy.AddImportedStrategy("YT", "YouTube", "FLOW200_FAKE_TLS_AUTO_ALT4", true);
+        youtubeStrategy.AddImportedStrategy("YT", "YouTube", "FLOW200_ALT13", true);
+        youtubeStrategy.AddImportedStrategy("YT", "YouTube", "FLOW200_EXP", true);
+        youtubeStrategy.AddImportedStrategy("YT", "YouTube", "FLOW200_FAKE_TLS_AUTO_ALT3", true);
         youtubeStrategy.Restore(ServiceStrategy.Standard.ToString());
 
         warpStrategy.Add(WarpStrategy.Standard, "W01 - WARP · основной");
@@ -335,6 +344,10 @@ internal sealed partial class MainWindow : Form
         warpStrategy.AddNumbered("W", "WARP", WarpStrategy.DoubleFakeSequence, "двойной шаблон и TCP Seq/ACK");
         warpStrategy.AddNumbered("W", "WARP", WarpStrategy.DoubleFakeSteam, "двойной шаблон Steam Chat");
         warpStrategy.AddNumbered("W", "WARP", WarpStrategy.DoubleFakeTimestamp, "двойной шаблон с метками времени");
+        warpStrategy.AddNumbered("W", "WARP", WarpStrategy.MasqueGooglePadding, "MASQUE с длиной UDP");
+        warpStrategy.AddNumbered("W", "WARP", WarpStrategy.MasqueGoogleUpgrade, "MASQUE Google QUIC");
+        warpStrategy.AddNumbered("W", "WARP", WarpStrategy.MasqueRutubeUpgrade, "MASQUE Rutube QUIC");
+        warpStrategy.AddNumbered("W", "WARP", WarpStrategy.MasqueTlsSplit, "MASQUE с разбиением TLS");
         warpStrategy.Restore(WarpStrategy.Standard.ToString());
         AddStrategyGroup("Сервисы", 231, discordStrategy, youtubeStrategy, warpStrategy);
 
@@ -393,6 +406,9 @@ internal sealed partial class MainWindow : Form
         picker.AddNumbered(prefix, game, Strategy.FlowsealLongTen, "UDP · 10 повторов, 4 пакета");
         picker.AddNumbered(prefix, game, Strategy.FlowsealLongFourteen, "UDP · 14 повторов, 3 пакета");
         picker.AddNumbered(prefix, game, Strategy.FlowsealDualFour, "QUIC + игровой UDP, 4 пакета");
+        picker.AddNumbered(prefix, game, Strategy.HellcatTrueconfShort, "TrueConf · 12 повторов, 1 пакет");
+        picker.AddNumbered(prefix, game, Strategy.HellcatTrueconfMedium, "TrueConf · 8 повторов, 3 пакета");
+        picker.AddNumbered(prefix, game, Strategy.HellcatTrueconfDual, "4PDA + TrueConf, 3 пакета");
     }
 
     private void ConfigureNavigation()
@@ -740,12 +756,12 @@ internal sealed partial class MainWindow : Form
         AddAboutButton(author, "Steam", "https://steamcommunity.com/sharedfiles/filedetails/?id=3839586340", 195);
 
         var sources = new Panel { BackColor = Surface, AccessibleName = "Авторы источников" };
-        sources.SetBounds(34, 320, 380, 140);
+        sources.SetBounds(34, 320, 380, 167);
         aboutPage.Controls.Add(sources);
         var sourcesHeading = new Label { Text = "Авторы источников", Font = new Font("Segoe UI Semibold", 11) };
         sourcesHeading.SetBounds(12, 12, 356, 25);
         sources.Controls.Add(sourcesHeading);
-        var names = new[] { "Flowseal", "bol-van", "kinlay0" };
+        var names = new[] { "Flowseal", "bol-van", "kinlay0", "Hellcat-95" };
         for (var index = 0; index < names.Length; index++)
         {
             var name = names[index];

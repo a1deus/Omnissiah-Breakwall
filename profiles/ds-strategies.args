@@ -57,3 +57,73 @@ Google=--payload=tls_client_hello --lua-desync=fake:blob=tls_google:tcp_ts=-6000
 IpQuic=--payload=quic_initial --lua-desync=fake:blob=quic_google:repeats=6
 Voice=--filter-l7=discord,stun --payload=discord_ip_discovery,stun --lua-desync=fake:blob=active_discord:repeats=6
 Media=--payload=tls_client_hello --lua-desync=fake:blob=tls_google:tcp_ts=-600000:repeats=6
+
+# Additional service recipes from Flowseal 2.0.0, 7c8937de28e0cf6534e565f2ee3820450018e7f0. Existing profile IDs and recipes remain unchanged. No YouTube WS.
+
+[FLOW200_ALT14]
+Description=Seq/ACK и перестановка
+YouTubeDescription=нулевой шаблон и перестановка
+Web=--payload=tls_client_hello,http_req --lua-desync=fake:blob=stun2:tcp_seq=-10000:tcp_ack=-66000:repeats=3 --lua-desync=fake:blob=tls_mail:tcp_seq=-10000:tcp_ack=-66000:repeats=6 --lua-desync=multidisorder:pos=1,midsld
+Quic=--payload=quic_initial --lua-desync=fake:blob=quic_google2:repeats=6 --lua-desync=fake:blob=quic_google3:repeats=1 --lua-desync=udplen:increment=32:min=1200:max=1300
+Google=--payload=tls_client_hello --lua-desync=fake:blob=zero4:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=11 --lua-desync=fake:blob=fake_default_tls:tls_mod=rnd,dupsid,sni=www.google.com:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=7 --lua-desync=multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=zero
+IpQuic=--payload=quic_initial --lua-desync=fake:blob=quic_google2:repeats=6 --lua-desync=fake:blob=quic_google3:repeats=1 --lua-desync=udplen:increment=32:min=1200:max=1300
+Media=--payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:tls_mod=rnd,dupsid,sni=www.google.com:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=7 --lua-desync=multidisorder:pos=1,midsld
+Voice=--filter-l7=discord,stun --payload=discord_ip_discovery,stun --lua-desync=fake:blob=quic_google2:repeats=5 --lua-desync=fake:blob=active_discord:repeats=2
+VideoQuic=--payload=quic_initial --lua-desync=fake:blob=quic_google2:repeats=6 --lua-desync=fake:blob=quic_google3:repeats=1 --lua-desync=udplen:increment=32:min=1200:max=1300
+
+[FLOW200_FAKE_TLS_AUTO_ALT4]
+Description=два TLS-шаблона
+YouTubeDescription=два TLS-шаблона
+Web=--payload=tls_client_hello --lua-desync=fake:blob=zero4:tcp_seq=-10000:tcp_ack=-66000:repeats=11 --lua-desync=fake:blob=fake_default_tls:tls_mod=rnd,dupsid,sni=www.google.com:tcp_seq=-10000:tcp_ack=-66000:repeats=11 --lua-desync=multidisorder:pos=1,midsld --payload=http_req --lua-desync=fake:blob=tls_sferum:tcp_seq=-10000:tcp_ack=-66000:repeats=11 --lua-desync=multidisorder:pos=1,midsld
+Quic=--payload=quic_initial --lua-desync=fake:blob=quic_rutube:repeats=5 --lua-desync=quic_upgrade
+Google=--payload=tls_client_hello --lua-desync=fake:blob=zero4:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=6 --lua-desync=fake:blob=fake_default_tls:tls_mod=rnd,dupsid,sni=www.google.com:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5 --lua-desync=multisplit:pos=sld,sld+3,endhost-1:seqovl=600:seqovl_pattern=tls_google3:ip_id=zero
+IpQuic=--payload=quic_initial --lua-desync=fake:blob=quic_google:repeats=11
+Media=--payload=tls_client_hello --lua-desync=fake:blob=zero4:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=6 --lua-desync=fake:blob=fake_default_tls:tls_mod=rnd,dupsid,sni=www.google.com:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5 --lua-desync=multisplit:pos=sld,sld+3,endhost-1:seqovl=600:seqovl_pattern=tls_google3:ip_id=zero
+Voice=--filter-l7=discord,stun --payload=discord_ip_discovery,stun --lua-desync=fake:blob=active_discord:repeats=6 --lua-desync=fake:blob=quic_google2:repeats=3 --lua-desync=fake:blob=quic_google3
+VideoQuic=--payload=quic_initial --lua-desync=fake:blob=quic_rutube:repeats=5 --lua-desync=quic_upgrade
+
+[FLOW200_FAKE_TLS_AUTO_ALT3]
+Description=перекрытие TLS 717 Б
+YouTubeDescription=перекрытие TLS 717 Б
+Web=--payload=tls_client_hello --lua-desync=fake:blob=zero4:tcp_ts=-600000:ip_id=zero:repeats=11 --lua-desync=fake:blob=fake_default_tls:tls_mod=rnd,dupsid,sni=www.google.com:tcp_ts=-600000:repeats=8 --lua-desync=multisplit:pos=1,midsld-1,endhost-1:seqovl=717:seqovl_pattern=tls_google2 --payload=http_req --lua-desync=fake:blob=tls_sferum:tcp_ts=-600000:repeats=8 --lua-desync=multisplit:pos=1,midsld-1,endhost-1:seqovl=717:seqovl_pattern=tls_google2
+Quic=--payload=quic_initial --lua-desync=fake:blob=quic_rutube:repeats=5 --lua-desync=quic_upgrade
+Google=--payload=tls_client_hello --lua-desync=fake:blob=zero4:tcp_ts=-600000:ip_id=zero:repeats=11 --lua-desync=fake:blob=fake_default_tls:tls_mod=rnd,dupsid,sni=www.google.com:tcp_ts=-600000:ip_id=zero:repeats=7 --lua-desync=multisplit:pos=1,midsld-1,endhost-1:seqovl=717:seqovl_pattern=tls_google2:ip_id=zero
+IpQuic=--payload=quic_initial --lua-desync=fake:blob=quic_google:repeats=11
+Media=--payload=tls_client_hello --lua-desync=fake:blob=zero4:tcp_ts=-600000:ip_id=zero:repeats=11 --lua-desync=fake:blob=fake_default_tls:tls_mod=rnd,dupsid,sni=www.google.com:tcp_ts=-600000:repeats=8 --lua-desync=multisplit:pos=1,midsld-1,endhost-1:seqovl=717:seqovl_pattern=tls_google2
+Voice=--filter-l7=discord,stun --payload=discord_ip_discovery,stun --lua-desync=fake:blob=active_discord:repeats=6
+VideoQuic=--payload=quic_initial --lua-desync=fake:blob=quic_rutube:repeats=5 --lua-desync=quic_upgrade
+
+[FLOW200_FAKE_TLS_AUTO_ALT]
+Description=ложные части TLS
+YouTubeDescription=ложные части TLS
+Web=--payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:tls_mod=rnd,dupsid,sni=www.google.com:tcp_seq=2:tcp_ack=-66000:tcp_ts_up:repeats=8 --lua-desync=fakedsplit:pos=1,sld+2,midsld-1:nofake4:tcp_seq=2:tcp_ack=-66000:tcp_ts_up:repeats=8 --payload=http_req --lua-desync=fake:blob=tls_sferum:tcp_seq=2:tcp_ack=-66000:tcp_ts_up:repeats=8 --lua-desync=fakedsplit:pos=1,sld+2,midsld-1:nofake4:tcp_seq=2:tcp_ack=-66000:tcp_ts_up:repeats=8
+Quic=--payload=quic_initial --lua-desync=fake:blob=quic_google2:repeats=3:ip_id=zero --lua-desync=fake:blob=quic_google3:repeats=2:ip_id=zero --lua-desync=send:repeats=1:dir=out:ip_id=zero
+Google=--payload=tls_client_hello --lua-desync=fake:blob=zero4:tcp_seq=2:tcp_ack=-66000:tcp_ts_up:ip_id=zero:repeats=5 --lua-desync=fake:blob=fake_default_tls:tls_mod=rnd,dupsid,sni=www.google.com:tcp_seq=2:tcp_ack=-66000:tcp_ts_up:ip_id=zero:repeats=8 --lua-desync=fakedsplit:pos=1,sld+2,midsld-1:nofake4:tcp_seq=2:tcp_ack=-66000:tcp_ts_up:ip_id=zero:repeats=6
+IpQuic=--payload=quic_initial --lua-desync=fake:blob=quic_google:repeats=11
+Media=--payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:tls_mod=rnd,dupsid,sni=www.google.com:tcp_seq=2:tcp_ack=-66000:tcp_ts_up:repeats=8 --lua-desync=fakedsplit:pos=1,sld+2,midsld-1:nofake4:tcp_seq=2:tcp_ack=-66000:tcp_ts_up:repeats=8
+Voice=--filter-l7=discord,stun --payload=discord_ip_discovery,stun --lua-desync=fake:blob=active_discord:repeats=6
+VideoQuic=--payload=quic_initial --lua-desync=fake:blob=quic_google2:repeats=3:ip_id=zero --lua-desync=fake:blob=quic_google3:repeats=2:ip_id=zero --lua-desync=send:repeats=1:dir=out:ip_id=zero
+
+[FLOW200_ALT13]
+Description=ALT13
+YouTubeDescription=отдельная схема видеопотока
+Web=--payload=tls_client_hello --lua-desync=fake:blob=tls_mail:tcp_ts=-600000:repeats=5 --lua-desync=fake:blob=stun2:tcp_ts=-600000:repeats=5 --lua-desync=hostfakesplit:host=mail.ru:tcp_ts=-600000:repeats=5 --payload=http_req --lua-desync=fake:blob=tls_mail:tcp_ts=-600000:repeats=5 --lua-desync=hostfakesplit:host=mail.ru:tcp_ts=-600000:repeats=5
+Quic=--payload=quic_initial --lua-desync=fake:blob=quic_google:repeats=5 --lua-desync=quic_upgrade
+Google=--payload=tls_client_hello --lua-desync=hostfakesplit:host=www.google.com:midhost=midsld-1:tcp_ts=-600000:ip_id=zero:repeats=4
+IpQuic=--payload=quic_initial --lua-desync=fake:blob=quic_google:repeats=11
+Media=--payload=tls_client_hello --lua-desync=fake:blob=tls_google:tcp_ts=-600000:repeats=7 --lua-desync=multisplit:pos=1:seqovl=681:seqovl_pattern=tls_google
+Voice=--filter-l7=discord,stun --payload=discord_ip_discovery,stun --lua-desync=fake:blob=active_discord:repeats=5
+Video=--payload=tls_client_hello --lua-desync=fake:blob=zero4:tcp_ts=-600000:ip_id=zero:repeats=11 --lua-desync=fake:blob=tls_mail:tls_mod=rnd,dupsid,sni=www.google.com:tcp_ts=-600000:repeats=4 --lua-desync=multisplit:pos=1,sld+2,midsld+2,endhost-3:seqovl=717:seqovl_pattern=tls_google2:ip_id=zero
+VideoQuic=--payload=quic_initial --lua-desync=fake:blob=quic_google:repeats=5 --lua-desync=quic_upgrade
+
+[FLOW200_EXP]
+Description=EXP
+YouTubeDescription=видеопоток со «Сферумом»
+Web=--payload=tls_client_hello,http_req --lua-desync=fake:blob=tls_sferum:tcp_ts=-600000:repeats=4 --lua-desync=multisplit:pos=1:seqovl=480:seqovl_pattern=stun2
+Quic=--payload=quic_initial --lua-desync=fake:blob=quic_google2:repeats=4:ip_id=zero --lua-desync=fake:blob=quic_google3:repeats=1:ip_id=zero --lua-desync=send:repeats=1:dir=out:ip_id=zero
+Google=--payload=tls_client_hello --lua-desync=hostfakesplit:host=www.google.com:tcp_ts=-600000:ip_id=zero
+IpQuic=--payload=quic_initial --lua-desync=fake:blob=quic_google:repeats=11
+Media=--payload=tls_client_hello --lua-desync=fake:blob=tls_google:tcp_ts=-600000:repeats=8 --lua-desync=multisplit:pos=1:seqovl=681:seqovl_pattern=tls_google
+Voice=--filter-l7=discord,stun,unknown --out-range=a --payload=discord_ip_discovery,stun --lua-desync=fake:blob=quic_google2:repeats=6 --lua-desync=fake:blob=quic_google3:repeats=1 --lua-desync=udplen:increment=32:min=1200:max=1300 --out-range=-n4 --payload=unknown --lua-desync=fake:blob=quic_google2:repeats=6 --lua-desync=fake:blob=quic_google3:repeats=1 --lua-desync=udplen:increment=32:min=1200:max=1300
+Video=--payload=tls_client_hello --lua-desync=fake:blob=zero4:tcp_ts=-600000:ip_id=zero:repeats=11 --lua-desync=fake:blob=tls_sferum:tls_mod=rnd,dupsid,sni=www.google.com:tcp_ts=-600000:repeats=4 --lua-desync=multisplit:pos=2,sld+2,midsld+2,endhost-3:seqovl=717:seqovl_pattern=tls_google2:ip_id=zero
+VideoQuic=--payload=quic_initial --lua-desync=fake:blob=quic_google2:repeats=4:ip_id=zero --lua-desync=fake:blob=quic_google3:repeats=1:ip_id=zero --lua-desync=send:repeats=1:dir=out:ip_id=zero

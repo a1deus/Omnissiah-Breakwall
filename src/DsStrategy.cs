@@ -30,6 +30,7 @@ internal sealed class DsStrategy
     private static readonly IList<DsStrategy> All = Load().AsReadOnly();
 
     public readonly string Name, Web, Quic, Google, IpQuic, Voice, Media;
+    public readonly string Video, VideoQuic;
     public readonly string Description, YouTubeDescription;
 
     private DsStrategy(string name, Dictionary<string, string> options)
@@ -44,6 +45,8 @@ internal sealed class DsStrategy
         IpQuic = options["IpQuic"];
         Voice = options["Voice"];
         Media = options["Media"];
+        options.TryGetValue("Video", out Video);
+        options.TryGetValue("VideoQuic", out VideoQuic);
     }
 
     public static DsStrategy Get(string name)
