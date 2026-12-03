@@ -6,6 +6,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
@@ -86,6 +87,8 @@ public sealed class CheckRunner : MarshalByRefObject
             cases.Add(new[]{"Zapret2TlsCircular","Zapret2TlsClone",w,"Zapret2DiscordCircular","Zapret2YoutubeCircular"});
             cases.Add(new[]{"Zapret2TlsClone","Zapret2TlsCircular",w,"DS:EXP","DS:ALT12"});
         }
+        foreach(var w in warps.Skip(1))
+            cases.Add(new[]{"CommunityAlt10","CommunityAlt10",w,"Standard","Standard"});
         if(full) foreach(var d in discord)foreach(var y in youtube)foreach(var w in warps)
             cases.Add(new[]{"Zapret2TlsCircular","Zapret2TlsClone",w,d,y});
         return cases;
@@ -102,6 +105,8 @@ public sealed class CheckRunner : MarshalByRefObject
             Need(a!=null&&!a.Contains("--dpi-desync")&&!a.Contains("{")&&!a.Contains("}"),"Legacy or unresolved command");
             Need(a.Length+root.Length+128<32767,"Windows command-line limit"); longest=Math.Max(longest,a.Length);
             Need(a.Contains("--wf-tcp-in=")&&a.Contains("--wf-tcp-out="),"TCP capture lost");
+            Need(a.Contains("--wf-raw=\"!impostor and !loopback")&&!a.Contains("--wf-raw-filter="),"Duplicated WinDivert constructor filter");
+            Need(a.Contains("tcp.PayloadLength>0")&&a.Contains("ip.DstAddr < 10.0.0.0")&&a.Contains("ipv6.SrcAddr < fc00::0"),"Native default capture guards lost");
             Need(a.Contains("--wf-tcp-empty=0")&&!a.Contains("wssize")&&!a.Contains("--ipcache-hostname"),"Unrequested WS behavior enabled");
             Need(!a.Contains("--lua-desync=quic_upgrade")||a.Contains("/quic-upgrade.lua\""),"QUIC helper not loaded");
             foreach(Match call in Regex.Matches(a,@"--lua-desync=(\w+)"))
@@ -224,10 +229,20 @@ public sealed class CheckRunner : MarshalByRefObject
         var runtime=Path.Combine(scratch,"runtime"); Directory.CreateDirectory(runtime);
         foreach(var file in new[]{"zapret2/winws2.exe","zapret2/WinDivert.dll","cygwin1.dll","WinDivert64.sys"})
             File.Copy(Path.Combine(root,"engine",file.Replace('/',Path.DirectorySeparatorChar)),Path.Combine(runtime,Path.GetFileName(file)),true);
-        using(var log=new StreamWriter(Path.Combine(scratch,"dry-run.log"))) foreach(var c in Cases(false)) {
+        var cases=Cases(false);
+        foreach(var size in new[]{4,16}) {
+            var scope=Path.Combine(scratch,"synthetic-echo-"+size+".txt");
+            File.WriteAllLines(scope,Enumerable.Range(0,size).Select(i=>"1.1.1."+(i*2+1)).ToArray());
+            cases.Add(new[]{"CommunityAlt10","CommunityAlt10","QuicBurst","Standard","Standard",scope});
+        }
+        using(var compiler=new OfflineFilterCompiler(Path.Combine(runtime,"WinDivert.dll")))
+        using(var log=new StreamWriter(Path.Combine(scratch,"dry-run.log"))) foreach(var c in cases) {
             var a=Arguments(c[0],c[1],c[2],c[3],c[4]); if(a==null) continue;
+            if(c.Length==6) a=(string)app.GetType("Zapret2").GetMethod("Arguments",BindingFlags.Static|BindingFlags.NonPublic)
+                .Invoke(null,new[]{(object)Path.Combine(root,"profiles"),Pick(game,c[0]),Pick(warp,c[2]),Pick(service,c[3]),Pick(service,c[4]),Pick(game,c[1]),c[5]});
             var bundle=Path.Combine(root,"engine","zapret2");
-            var info=new ProcessStartInfo(Path.Combine(runtime,"winws2.exe"),"--dry-run "+a) {
+            var filterFile=Path.Combine(scratch,"filter-"+count.ToString("D3")+".txt");
+            var info=new ProcessStartInfo(Path.Combine(runtime,"winws2.exe"),"--dry-run --wf-save=\""+filterFile+"\" "+a) {
                 WorkingDirectory=bundle,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true
             };
             info.EnvironmentVariables["PATH"]=Path.Combine(root,"engine")+";"+Environment.GetEnvironmentVariable("PATH");
@@ -237,11 +252,39 @@ public sealed class CheckRunner : MarshalByRefObject
                 if(!process.WaitForExit(10000)) { process.Kill(); throw new Exception("Dry-run timeout"); }
                 var text=stdout.Result+stderr.Result;
                 log.WriteLine(string.Join("|",c)+" exit="+process.ExitCode); log.WriteLine(text); log.Flush();
-                Need(process.ExitCode==0,"Dry-run failed: "+string.Join("|",c)+"\n"+text); count++;
+                Need(process.ExitCode==0,"Dry-run failed: "+string.Join("|",c)+"\n"+text);
+                Need(File.Exists(filterFile),"Full WinDivert filter was not saved");
+                compiler.Check(File.ReadAllText(filterFile)); count++;
             }
             Thread.Sleep(50);
         }
-        Console.WriteLine("WINWS2 DRY-RUNS "+count);
+        Console.WriteLine("WINWS2 DRY-RUNS AND FULL WINDIVERT FILTER COMPILATIONS "+count);
+    }
+
+    // Compile only: never call WinDivertOpen, install a driver or intercept traffic.
+    sealed class OfflineFilterCompiler : IDisposable
+    {
+        readonly IntPtr module;
+        readonly Compile compile;
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl,CharSet=CharSet.Ansi)]
+        [return:MarshalAs(UnmanagedType.Bool)]
+        delegate bool Compile(string filter,int layer,[Out] byte[] result,uint capacity,out IntPtr error,out uint position);
+        [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern IntPtr LoadLibraryEx(string file,IntPtr reserved,uint flags);
+        [DllImport("kernel32.dll",CharSet=CharSet.Ansi)] static extern IntPtr GetProcAddress(IntPtr module,string name);
+        [DllImport("kernel32.dll")] [return:MarshalAs(UnmanagedType.Bool)] static extern bool FreeLibrary(IntPtr module);
+        internal OfflineFilterCompiler(string file)
+        {
+            module=LoadLibraryEx(file,IntPtr.Zero,0x1100);
+            Need(module!=IntPtr.Zero,"Cannot load offline WinDivert compiler: "+Marshal.GetLastWin32Error());
+            try { compile=(Compile)(object)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module,"WinDivertHelperCompileFilter"),typeof(Compile)); }
+            catch { FreeLibrary(module);throw; }
+        }
+        internal void Check(string filter)
+        {
+            IntPtr error;uint position;
+            Need(compile(filter,0,null,0,out error,out position),"WinDivert filter rejected at "+position+": "+Marshal.PtrToStringAnsi(error));
+        }
+        public void Dispose(){FreeLibrary(module);}
     }
 
     void UpdateChecks(string zip, string oldAssembly)

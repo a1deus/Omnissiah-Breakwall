@@ -153,8 +153,29 @@ internal static class Zapret2
         var lua = luaFiles
             .Select(file => "--lua-init=@" + QuotePath(bundle, file));
         var inlineBlobs = Regex.IsMatch(body, @"(?:blob|pattern|fallback)=zero4(?=[:\s]|$)") ? " --blob=zero4:0x00000000" : "";
-        return capture + " --wf-tcp-empty=0 --ctrack-disable=0 --wf-priority=10 --wf-raw-filter=\"" +
-            string.Join(" or ", scopes) + "\" " + string.Join(" ", lua) + " " + string.Join(" ", blobs) + inlineBlobs + " " + body;
+        // The constructor otherwise repeats all port tests AND our exact raw
+        // scope, exceeding WinDivert's instruction limit for combined groups.
+        // Use one complete filter with the same default safety guards instead.
+        var filter = "!impostor and !loopback and (!tcp or tcp.Syn or tcp.Rst or tcp.Fin or tcp.PayloadLength>0) and (" +
+            string.Join(" or ", scopes) + ") and ((outbound and " + PublicPeer("DstAddr") +
+            ") or (inbound and " + PublicPeer("SrcAddr") + "))";
+        return capture + " --wf-tcp-empty=0 --ctrack-disable=0 --wf-priority=10 --wf-raw=\"" +
+            filter + "\" " + string.Join(" ", lua) + " " + string.Join(" ", blobs) + inlineBlobs + " " + body;
+    }
+
+    // Exact LAN exclusions of bundled winws2 1.0.7's default constructor.
+    // Keep these aligned if the native engine's defaults change.
+    private static string PublicPeer(string field)
+    {
+        var ip = "ip." + field; var ip6 = "ipv6." + field;
+        return "(((" + ip + " < 10.0.0.0 or " + ip + " > 10.255.255.255) and (" +
+            ip + " < 192.168.0.0 or " + ip + " > 192.168.255.255) and (" +
+            ip + " < 172.16.0.0 or " + ip + " > 172.31.255.255) and (" +
+            ip + " < 169.254.0.0 or " + ip + " > 169.254.255.255)) or ((" +
+            ip6 + " < 2001::0 or " + ip6 + " >= 2001:1::0) and (" +
+            ip6 + " < fc00::0 or " + ip6 + " >= fe00::0) and (" +
+            ip6 + " < fe80::0 or " + ip6 + " >= fec0::0) and (" +
+            ip6 + " < ff00::0 or " + ip6 + " >= ffff::0)))";
     }
 
     private static void AddDiscordWebRules(List<string> rules, string profiles,
@@ -410,7 +431,7 @@ internal static class Zapret2
         ports.Add(group);
         var field = incoming ? "Src" : "Dst";
         scopes.Add("(" + (incoming ? "inbound" : "outbound") + " and udp and " + MatchPorts(group, "udp." + field + "Port") +
-            (ranges == null ? "" : " and (" + string.Join(" or ", ranges.Select(range => MatchRange(range, field + "Addr"))) + ")") + ")");
+            (ranges == null ? "" : " and (" + MatchRanges(ranges, field + "Addr") + ")") + ")");
     }
     private static string MatchPorts(string ports, string field)
     {
@@ -428,6 +449,14 @@ internal static class Zapret2
         if (ranges.Length == 0) throw new InvalidDataException("В профиле zapret2 отсутствуют адреса: " + string.Join(", ", files));
         return ranges;
     }
+    private static string MatchRanges(IEnumerable<string> ranges, string field)
+    {
+        // Factor the address-family guard out of each range. Repeating it for
+        // every CIDR can exceed WinDivert's compiled-filter complexity limit
+        // when WARP and both games are selected together.
+        return string.Join(" or ", ranges.GroupBy(range => range.IndexOf(':') >= 0 ? "ipv6" : "ip")
+            .Select(group => "(" + group.Key + " and (" + string.Join(" or ", group.Select(range => MatchRange(range, field))) + "))"));
+    }
     private static string MatchRange(string range, string field)
     {
         var parts = range.Split('/');
@@ -442,7 +471,7 @@ internal static class Zapret2
             throw new InvalidDataException("Недопустимая подсеть в профиле zapret2: " + range);
         var ip = address.AddressFamily == AddressFamily.InterNetwork ? "ip" : "ipv6";
         var addressField = ip + "." + field;
-        if (prefix == min.Length * 8) return "(" + ip + " and " + addressField + " == " + address + ")";
+        if (prefix == min.Length * 8) return "(" + addressField + " == " + address + ")";
         var max = new byte[min.Length];
         for (var i = 0; i < min.Length; i++)
         {
@@ -451,7 +480,7 @@ internal static class Zapret2
             min[i] = (byte)(min[i] & mask);
             max[i] = (byte)(min[i] | (mask ^ 0xff));
         }
-        return "(" + ip + " and " + addressField + " >= " + new IPAddress(min) +
+        return "(" + addressField + " >= " + new IPAddress(min) +
             " and " + addressField + " <= " + new IPAddress(max) + ")";
     }
 }
