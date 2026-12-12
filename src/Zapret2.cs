@@ -11,6 +11,7 @@ using System.Text.RegularExpressions;
 internal static class Zapret2
 {
     internal const string Executable = "winws2.exe";
+    internal const string AwsGameIps = "aws-game-ip.txt";
     private const string MasqueIps = "warp-masque.txt";
     private const string ApiIps = "warp-api.txt";
     private const string MasquePorts = "443,500,1701,4500,4443,8443,8095";
@@ -33,15 +34,17 @@ internal static class Zapret2
         { "quic_google3", "quic_initial_www_google_com_3.bin" },
         { "tls_google2", "tls_clienthello_www_google_com_2.bin" },
         { "tls_google3", "tls_clienthello_www_google_com_3.bin" },
-        { "quic_trueconf", "quic_initial_trueconf_ru.bin" }
+        { "quic_trueconf", "quic_initial_trueconf_ru.bin" },
+        { "quic_dbank2", "quic_initial_dbankcloud_ru_v2.bin" },
+        { "quic_steam", "quic_initial_steamcommunity_com.bin" }
     };
 
     internal static IEnumerable<string> RequiredFiles
     {
         get
         {
-            return BlobFiles.Values.Select(file => Path.Combine("engine", file.Replace('/', Path.DirectorySeparatorChar)))
-                .Concat(new[] { "zapret-lib.lua", "zapret-antidpi.lua", "zapret-auto.lua", "quic-upgrade.lua" }
+            return new[] { Path.Combine("profiles", AwsGameIps) }.Concat(BlobFiles.Values.Select(file => Path.Combine("engine", file.Replace('/', Path.DirectorySeparatorChar))))
+                .Concat(new[] { "zapret-lib.lua", "zapret-antidpi.lua", "zapret-auto.lua", "quic-upgrade.lua", "breakwall-game.lua" }
                     .Select(file => Path.Combine("engine", "zapret2", file)))
                 .Concat(new[] { "Zapret2Exp", "Zapret2DoubleFake" }.Select(name => Path.Combine("profiles", "game-zapret2", name + ".args")))
                 .Concat(new[] { "Zapret2TlsClone", "Zapret2TlsCircular" }.Select(name => Path.Combine("profiles", "game-tls-zapret2", name + ".args")))
@@ -94,7 +97,9 @@ internal static class Zapret2
         }
         if (sm)
         {
-            var ranges = ReadRanges(profiles, Engine.SpaceMarineSharedIps, Engine.SpaceMarineUdpIps);
+            var ranges = ExtendedGame(spaceMarine.BuiltIn) ?
+                ReadRanges(profiles, Engine.SpaceMarineSharedIps, Engine.SpaceMarineUdpIps, AwsGameIps) :
+                ReadRanges(profiles, Engine.SpaceMarineSharedIps, Engine.SpaceMarineUdpIps);
             AddUdpCapture(scopes, udpOut, Engine.SpaceMarineUdpPorts, ranges, false);
             if (spaceMarine.BuiltIn == Strategy.CommunityAlt10)
                 AddUdpCapture(scopes, udpIn, Engine.SpaceMarineUdpPorts, ranges, true);
@@ -128,13 +133,26 @@ internal static class Zapret2
         }
         if (yt)
             AddYoutubeRules(rules, profiles, youtube, exclusions + (ds ? HostExclude(profiles, "discord.txt") : ""));
+        // IP fallback comes after all named service rules. It is opt-in through
+        // the new game variants and never widens the gaming UDP port ranges.
+        var awsExclusions = warpExclusions + (ds ? HostExclude(profiles, "discord.txt") : "") +
+            (yt ? HostExclude(profiles, "youtube-core.txt") + HostExclude(profiles, "youtube.txt") : "");
+        if (dt && ExtendedGame(darktide.BuiltIn))
+            rules.Add(WebRule("darktide-aws-tls", "tcp", "443", "tls",
+                IpSet(profiles, AwsGameIps) + awsExclusions + (sm ? HostExclude(profiles, "space-marine-2.txt") : ""),
+                GameTls(profiles, darktide.BuiltIn)));
+        else if (sm && ExtendedGame(spaceMarine.BuiltIn))
+            rules.Add(WebRule("space-marine-2-aws-tls", "tcp", "443", "tls",
+                IpSet(profiles, AwsGameIps) + awsExclusions + (dt ? HostExclude(profiles, "darktide.txt") : ""),
+                GameTls(profiles, spaceMarine.BuiltIn)));
         if (dt)
             rules.Add(GameUdpRule(profiles, "darktide-udp", Engine.DarktideUdpPorts, darktide.BuiltIn, ""));
         if (sm && spaceMarineEchoFile != null)
             rules.Add(GameUdpRule(profiles, "space-marine-2-echo", "50000", spaceMarine.BuiltIn, IpSet(profiles, spaceMarineEchoFile)));
         if (sm)
             rules.Add(GameUdpRule(profiles, "space-marine-2-udp", Engine.SpaceMarineUdpPorts, spaceMarine.BuiltIn,
-                IpSet(profiles, Engine.SpaceMarineSharedIps) + IpSet(profiles, Engine.SpaceMarineUdpIps)));
+                IpSet(profiles, Engine.SpaceMarineSharedIps) + IpSet(profiles, Engine.SpaceMarineUdpIps) +
+                (ExtendedGame(spaceMarine.BuiltIn) ? IpSet(profiles, AwsGameIps) : "")));
         var tcpPorts = Ports(tcp);
         scopes.Add("((outbound and tcp and " + MatchPorts(tcpPorts, "tcp.DstPort") +
             ") or (inbound and tcp and " + MatchPorts(tcpPorts, "tcp.SrcPort") + "))");
@@ -150,6 +168,7 @@ internal static class Zapret2
             .Select(pair => "--blob=" + pair.Key + ":@" + QuotePath(engine, pair.Value));
         var luaFiles = new List<string> { "zapret-lib.lua", "zapret-antidpi.lua", "zapret-auto.lua" };
         if (body.Contains("--lua-desync=quic_upgrade")) luaFiles.Add("quic-upgrade.lua");
+        if (body.Contains("--lua-desync=game_udp_refresh")) luaFiles.Add("breakwall-game.lua");
         var lua = luaFiles
             .Select(file => "--lua-init=@" + QuotePath(bundle, file));
         var inlineBlobs = Regex.IsMatch(body, @"(?:blob|pattern|fallback)=zero4(?=[:\s]|$)") ? " --blob=zero4:0x00000000" : "";
@@ -299,7 +318,8 @@ internal static class Zapret2
             rules.Add(WebRule(game + "-http", "tcp", "80", "http", hosts, StandardHttp));
         else
             rules.Add(WebRule(game + "-extra-tls", "tcp", Engine.SpaceMarineTcpPorts, "tls",
-                IpSet(profiles, Engine.SpaceMarineSharedIps) + IpSet(profiles, "space-marine-2-tcp-ip.txt") + exclusions,
+                IpSet(profiles, Engine.SpaceMarineSharedIps) + IpSet(profiles, "space-marine-2-tcp-ip.txt") +
+                (ExtendedGame(strategy) ? IpSet(profiles, AwsGameIps) : "") + exclusions,
                 GameTls(profiles, strategy).Replace("{key}", game + "-extra-tls")));
     }
     private static string GameTls(string profiles, Strategy strategy)
@@ -315,6 +335,11 @@ internal static class Zapret2
             case Strategy.Zapret2TlsCircular: return ReadRules(profiles, "game-tls-zapret2", strategy.ToString());
             default: return StandardTls;
         }
+    }
+
+    internal static bool ExtendedGame(Strategy strategy)
+    {
+        return strategy >= Strategy.UdpNextDbank && strategy <= Strategy.UdpDbankWindow;
     }
 
     private static string GameUdpRule(string profiles, string name, string ports, Strategy strategy, string ipsets)
@@ -357,10 +382,24 @@ internal static class Zapret2
             case Strategy.HellcatTrueconfShort: recipe = GameFake("quic_trueconf", 12, 1); break;
             case Strategy.HellcatTrueconfMedium: recipe = GameFake("quic_trueconf", 8, 3); break;
             case Strategy.HellcatTrueconfDual: recipe = GameFake("quic_4pda,quic_trueconf", 5, 3); break;
+            // NEXT uses a different default Game UDP template from Flowseal.
+            case Strategy.UdpNextDbank: recipe = GameFake("quic_dbank", 10, 4); break;
+            case Strategy.UdpNextDbankV2: recipe = GameFake("quic_dbank2", 10, 4); break;
+            case Strategy.UdpNextSteam: recipe = GameFake("quic_steam", 10, 4); break;
+            case Strategy.UdpDualDbankV2: recipe = GameFake("quic_4pda,quic_dbank2", 5, 3); break;
+            case Strategy.UdpDbankRefresh: recipe = GameRefresh("quic_dbank2"); break;
+            case Strategy.UdpTrueconfRefresh: recipe = GameRefresh("quic_trueconf"); break;
+            case Strategy.UdpDbankWindow: recipe = GameFake("quic_dbank2", 2, 20); break;
             default: throw new ArgumentOutOfRangeException("strategy");
         }
         return "--name=" + name + " --filter-udp=" + ports + ipsets + " " + recipe;
     }
+    private static string GameRefresh(string blob)
+    {
+        return "--out-range=a --payload=all --lua-desync=game_udp_refresh:blob=" + blob +
+            ":repeats=2:payload=all:interval=5";
+    }
+
     private static string GameFake(string blobs, int repeats, int packets, string fooling = "")
     {
         return "--out-range=-n" + packets.ToString(CultureInfo.InvariantCulture) + " --payload=all " +

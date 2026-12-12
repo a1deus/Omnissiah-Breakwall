@@ -38,7 +38,8 @@ public sealed class CheckRunner : MarshalByRefObject
         "None","Standard","Alternate","FlowAlt2","FlowAlt3","FlowExp","FlowSimpleAlt2","Combined","FlowAlt12","CommunityAlt10",
         "ActiveGameShortTen","ActiveGameMediumFourteen","ActiveGameMediumTen","ActiveGameSix","ActiveGameEight","ActiveGameFour",
         "Zapret2Exp","Zapret2DoubleFake","DbankShort","ActiveGameMinimal","TlsSmallOverlap","TlsMd5Disorder","Zapret2TlsClone","Zapret2TlsCircular",
-        "FlowsealLongTen","FlowsealLongFourteen","FlowsealDualFour","HellcatTrueconfShort","HellcatTrueconfMedium","HellcatTrueconfDual"
+        "FlowsealLongTen","FlowsealLongFourteen","FlowsealDualFour","HellcatTrueconfShort","HellcatTrueconfMedium","HellcatTrueconfDual",
+        "UdpNextDbank","UdpNextDbankV2","UdpNextSteam","UdpDualDbankV2","UdpDbankRefresh","UdpTrueconfRefresh","UdpDbankWindow"
     };
     readonly string[] discord = { "None","Standard","BadSequence","TimestampFake","HostSplit","TimestampOverlap","SimpleFake","SniSplit",
         "DS:ALT12","DS:ALT13","DS:EXP","AlternateTls","Zapret2DiscordExp","Zapret2DiscordCircular",
@@ -96,7 +97,7 @@ public sealed class CheckRunner : MarshalByRefObject
     void Configurations()
     {
         var count=0; var longest=0;
-        var lua=string.Join("\n",new[]{"zapret-lib.lua","zapret-antidpi.lua","zapret-auto.lua","quic-upgrade.lua"}
+        var lua=string.Join("\n",new[]{"zapret-lib.lua","zapret-antidpi.lua","zapret-auto.lua","quic-upgrade.lua","breakwall-game.lua"}
             .Select(file=>File.ReadAllText(Path.Combine(root,"engine","zapret2",file))));
         var functions=new HashSet<string>(Regex.Matches(lua,@"\bfunction\s+(\w+)\s*\(").Cast<Match>().Select(m=>m.Groups[1].Value));
         foreach(var c in Cases(true)) {
@@ -120,9 +121,29 @@ public sealed class CheckRunner : MarshalByRefObject
             Need(names.All(n=>n.Length>0)&&names.Distinct().Count()==names.Length,"Missing/duplicate profile name");
             var keys=Regex.Matches(a,@"circular:key=([^:\s]+)").Cast<Match>().Select(m=>m.Groups[1].Value).ToArray();
             Need(keys.Distinct().Count()==keys.Length,"Circular counters shared across profiles");
+            var extendedDt=c[0].StartsWith("Udp",StringComparison.Ordinal);
+            var extendedSm=c[1].StartsWith("Udp",StringComparison.Ordinal);
+            Need(a.Contains("/aws-game-ip.txt\"")==(extendedDt||extendedSm),"AWS scope leaked into old or disabled strategies");
+            var periodic=c[0]=="UdpDbankRefresh"||c[0]=="UdpTrueconfRefresh"||c[1]=="UdpDbankRefresh"||c[1]=="UdpTrueconfRefresh";
+            Need(a.Contains("/breakwall-game.lua\"")==periodic,"Refresh helper loaded outside periodic variants");
+            if(extendedSm) {
+                var udpRule=rules.First(r=>r.Contains("--name=space-marine-2-udp "));
+                Need(udpRule.Contains("/aws-game-ip.txt\"")&&a.Contains("ip.DstAddr >= 13.48.0.0")&&a.Contains("ip.DstAddr <= 13.51.255.255"),"AWS added to profile without matching capture scope");
+                Need(rules.First(r=>r.Contains("--name=space-marine-2-extra-tls ")).Contains("/aws-game-ip.txt\""),"New SM TLS scope differs from AWS game scope");
+            }
+            if(extendedDt||extendedSm) {
+                var awsName=extendedDt?"darktide-aws-tls":"space-marine-2-aws-tls";
+                var awsRule=rules.First(r=>r.Contains("--name="+awsName+" "));
+                Need(awsRule.Contains("--filter-tcp=443 --filter-l7=tls")&&!awsRule.Contains("--filter-udp="),"AWS fallback escaped TLS443");
+                if(c[4]!="None")Need(Array.IndexOf(names,awsName)>Array.FindLastIndex(names,n=>n.StartsWith("youtube-")),"AWS fallback precedes named YouTube rules");
+                if(c[3]!="None")Need(awsRule.Contains("/discord.txt\""),"AWS fallback missing Discord exclusion");
+                Need(!a.Contains("--filter-udp=1024-65535"),"Broad upstream game filter imported");
+            }
             if(c[0]!="None") {
                 var rule=rules.First(r=>r.Contains("--name=darktide-udp "));
-                Need(rule.Contains("--filter-udp=35500-35650,35670")&&rule.Contains("--out-range=-n"),"DT UDP scope/cutoff");
+                var refresh=c[0]=="UdpDbankRefresh"||c[0]=="UdpTrueconfRefresh";
+                Need(rule.Contains("--filter-udp=35500-35650,35670")&&
+                    (refresh?rule.Contains("--out-range=a --payload=all --lua-desync=game_udp_refresh:"):rule.Contains("--out-range=-n")),"DT UDP scope/cutoff");
             } else Need(!names.Any(n=>n.StartsWith("darktide-")),"Disabled DT captured by own profile");
             if(c[1]!="None") {
                 var rule=rules.First(r=>r.Contains("--name=space-marine-2-udp "));
@@ -175,6 +196,19 @@ public sealed class CheckRunner : MarshalByRefObject
             Need(digest=="86FBDC33D2B733AEC6F1008319407604BA632EC353AD668C4E66396D49CDB408","TrueConf differs from verified donor");
         }
         Need(!Arguments("Standard","None","None","None","None").Contains("quic_trueconf"),"New blob imported by old strategy");
+        foreach(var item in new[]{new[]{"UdpNextDbank","quic_dbank","10","4"},new[]{"UdpNextDbankV2","quic_dbank2","10","4"},
+            new[]{"UdpNextSteam","quic_steam","10","4"},new[]{"UdpDualDbankV2","quic_dbank2","5","3"},new[]{"UdpDbankWindow","quic_dbank2","2","20"}}) {
+            foreach(var sm in new[]{false,true}) {
+                var a=Arguments(sm?"None":item[0],sm?item[0]:"None","None","None","None");
+                var rule=a.Split(new[]{" --new "},StringSplitOptions.None).Last();
+                Need(rule.Contains("--out-range=-n"+item[3]+" --payload=all")&&rule.Contains("fake:blob="+item[1]+":repeats="+item[2]+":payload=all"),"New UDP recipe mismatch");
+                Need(rule.Contains("fake:blob=quic_4pda:")==(item[0]=="UdpDualDbankV2"),"Dual template mismatch");
+            }
+        }
+        foreach(var item in new[]{new[]{"UdpDbankRefresh","quic_dbank2"},new[]{"UdpTrueconfRefresh","quic_trueconf"}}) {
+            var a=Arguments(item[0],"None","None","None","None");
+            Need(a.Contains("--out-range=a --payload=all --lua-desync=game_udp_refresh:blob="+item[1]+":repeats=2:payload=all:interval=5"),"Periodic recipe/rate changed");
+        }
         Console.WriteLine("CONFIGURATIONS "+count+"; MAX ARGUMENT LENGTH "+longest);
     }
     void PickerMigration()
@@ -187,12 +221,12 @@ public sealed class CheckRunner : MarshalByRefObject
             foreach(var field in new[]{"darktideStrategy","spaceMarineStrategy","discordStrategy","youtubeStrategy","warpStrategy"}) {
                 var picker=main.GetField(field,InstancePrivate).GetValue(window); var type=picker.GetType();
                 var options=(ListBox)type.GetField("options",InstancePrivate).GetValue(picker);
-                var expected=field=="darktideStrategy"||field=="spaceMarineStrategy"?30:field=="discordStrategy"?18:field=="youtubeStrategy"?18:13;
+                var expected=field=="darktideStrategy"||field=="spaceMarineStrategy"?37:field=="discordStrategy"?18:field=="youtubeStrategy"?18:13;
                 Need(options.Items.Count==expected,"Wrong picker count: "+field);
                 var ids=field=="darktideStrategy"||field=="spaceMarineStrategy"?games:field=="discordStrategy"?discord:field=="youtubeStrategy"?youtube:warps;
                 foreach(var id in ids) { type.GetMethod("Restore").Invoke(picker,new object[]{id});
                     Need(type.GetProperty("Selected").GetValue(picker,null).ToString()==id,"Preference ID lost: "+id); }
-                if(expected==30)foreach(var alias in new[]{"Zapret2Circular","FlowAlt7","DS:ALT5"}) {
+                if(expected==37)foreach(var alias in new[]{"Zapret2Circular","FlowAlt7","DS:ALT5"}) {
                     type.GetMethod("Restore").Invoke(picker,new object[]{alias});
                     var actual=type.GetProperty("Selected").GetValue(picker,null).ToString();
                     Need(actual==(alias=="Zapret2Circular"?"ActiveGameEight":alias=="FlowAlt7"?"FlowAlt2":"ActiveGameMediumFourteen"),"Alias migration failed");
@@ -215,7 +249,7 @@ public sealed class CheckRunner : MarshalByRefObject
             main.GetMethod("ShowPage",InstancePrivate).Invoke(window,new object[]{about}); Application.DoEvents();
             var authors=about.Controls.OfType<Panel>().Single(card=>card.AccessibleName=="Авторы источников");
             var links=authors.Controls.OfType<LinkLabel>().ToArray();
-            Need(links.Length==4&&links.Last().Text=="Hellcat-95"&&links.Last().Bottom<authors.Height,"Hellcat attribution missing/clipped");
+            Need(links.Length==5&&links.Any(link=>link.Text=="Hellcat-95")&&links.Last().Text=="Dunterbabochka"&&links.Last().Bottom<authors.Height,"Source attribution missing/clipped");
             using(var picture=new Bitmap(window.Width,window.Height)) { window.DrawToBitmap(picture,new Rectangle(Point.Empty,picture.Size)); picture.Save(Path.Combine(scratch,"about-window.png")); }
             window.Hide();
         }
@@ -234,6 +268,8 @@ public sealed class CheckRunner : MarshalByRefObject
             var scope=Path.Combine(scratch,"synthetic-echo-"+size+".txt");
             File.WriteAllLines(scope,Enumerable.Range(0,size).Select(i=>"1.1.1."+(i*2+1)).ToArray());
             cases.Add(new[]{"CommunityAlt10","CommunityAlt10","QuicBurst","Standard","Standard",scope});
+            foreach(var w in warps.Skip(1))
+                cases.Add(new[]{"CommunityAlt10","UdpDbankRefresh",w,"Zapret2DiscordCircular","Zapret2YoutubeCircular",scope});
         }
         using(var compiler=new OfflineFilterCompiler(Path.Combine(runtime,"WinDivert.dll")))
         using(var log=new StreamWriter(Path.Combine(scratch,"dry-run.log"))) foreach(var c in cases) {
@@ -247,17 +283,26 @@ public sealed class CheckRunner : MarshalByRefObject
             };
             info.EnvironmentVariables["PATH"]=Path.Combine(root,"engine")+";"+Environment.GetEnvironmentVariable("PATH");
             info.EnvironmentVariables["__COMPAT_LAYER"]="RunAsInvoker";
-            using(var process=Process.Start(info)) {
+            for(var attempt=0;attempt<3;attempt++) using(var process=Process.Start(info)) {
                 var stdout=process.StandardOutput.ReadToEndAsync(); var stderr=process.StandardError.ReadToEndAsync();
                 if(!process.WaitForExit(10000)) { process.Kill(); throw new Exception("Dry-run timeout"); }
                 var text=stdout.Result+stderr.Result;
                 log.WriteLine(string.Join("|",c)+" exit="+process.ExitCode); log.WriteLine(text); log.Flush();
+                // A rare Windows DLL-initialization failure occurs before main,
+                // without output. Retry only that exact startup failure; never
+                // hide an engine/configuration/filter-compiler rejection.
+                if(process.ExitCode==unchecked((int)0xc0000142)&&string.IsNullOrWhiteSpace(text)&&attempt<2) {
+                    log.WriteLine("Windows native initialization retry "+(attempt+1));log.Flush();Thread.Sleep(250);continue;
+                }
                 Need(process.ExitCode==0,"Dry-run failed: "+string.Join("|",c)+"\n"+text);
                 Need(File.Exists(filterFile),"Full WinDivert filter was not saved");
-                compiler.Check(File.ReadAllText(filterFile)); count++;
+                compiler.Check(File.ReadAllText(filterFile)); count++;break;
             }
             Thread.Sleep(50);
         }
+        // winws2 --dry-run verifies command-line parameters and capture filters,
+        // but does not execute Lua init code. Run GameRefreshChecks.lua in a Lua
+        // interpreter separately; a successful dry-run cannot prove its asserts.
         Console.WriteLine("WINWS2 DRY-RUNS AND FULL WINDIVERT FILTER COMPILATIONS "+count);
     }
 
@@ -345,7 +390,9 @@ public sealed class CheckRunner : MarshalByRefObject
         try { update.GetMethod("ExtractPackage",StaticPrivate).Invoke(null,new object[]{broken,Path.Combine(scratch,"broken-payload")}); }
         catch(TargetInvocationException error) { rejected=error.InnerException is InvalidDataException; }
         Need(rejected,"Incomplete package accepted");
-        foreach(var dependency in new[]{"engine/quic_initial_www_google_com_2.bin","engine/quic_initial_www_google_com_3.bin",
+        foreach(var dependency in new[]{"profiles/aws-game-ip.txt","engine/zapret2/breakwall-game.lua",
+            "engine/quic_initial_dbankcloud_ru_v2.bin","engine/quic_initial_steamcommunity_com.bin",
+            "engine/quic_initial_www_google_com_2.bin","engine/quic_initial_www_google_com_3.bin",
             "engine/tls_clienthello_www_google_com_2.bin","engine/tls_clienthello_www_google_com_3.bin","engine/zapret2/quic-upgrade.lua","engine/quic_initial_trueconf_ru.bin"}) {
             var missing=Path.Combine(scratch,"missing-"+Path.GetFileName(dependency)+".zip"); File.Copy(zip,missing);
             using(var archive=ZipFile.Open(missing,ZipArchiveMode.Update)) { archive.GetEntry(dependency).Delete(); }

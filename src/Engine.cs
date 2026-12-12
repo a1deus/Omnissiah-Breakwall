@@ -16,7 +16,8 @@ internal enum Strategy
     ActiveGameSix, ActiveGameEight, ActiveGameFour, None,
     Zapret2Circular, Zapret2Exp, Zapret2DoubleFake,
     DbankShort, ActiveGameMinimal, TlsSmallOverlap, TlsMd5Disorder, Zapret2TlsClone, Zapret2TlsCircular, FlowsealLongTen, FlowsealLongFourteen, FlowsealDualFour,
-    HellcatTrueconfShort, HellcatTrueconfMedium, HellcatTrueconfDual
+    HellcatTrueconfShort, HellcatTrueconfMedium, HellcatTrueconfDual,
+    UdpNextDbank, UdpNextDbankV2, UdpNextSteam, UdpDualDbankV2, UdpDbankRefresh, UdpTrueconfRefresh, UdpDbankWindow
 }
 internal enum ServiceStrategy
 {

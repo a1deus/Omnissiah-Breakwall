@@ -409,6 +409,13 @@ internal sealed partial class MainWindow : Form
         picker.AddNumbered(prefix, game, Strategy.HellcatTrueconfShort, "TrueConf · 12 повторов, 1 пакет");
         picker.AddNumbered(prefix, game, Strategy.HellcatTrueconfMedium, "TrueConf · 8 повторов, 3 пакета");
         picker.AddNumbered(prefix, game, Strategy.HellcatTrueconfDual, "4PDA + TrueConf, 3 пакета");
+        picker.AddNumbered(prefix, game, Strategy.UdpNextDbank, "dbankcloud · 10 повторов, 4 пакета");
+        picker.AddNumbered(prefix, game, Strategy.UdpNextDbankV2, "dbankcloud v2 · 10 повторов, 4 пакета");
+        picker.AddNumbered(prefix, game, Strategy.UdpNextSteam, "Steam · 10 повторов, 4 пакета");
+        picker.AddNumbered(prefix, game, Strategy.UdpDualDbankV2, "4PDA + dbankcloud v2, 3 пакета");
+        picker.AddNumbered(prefix, game, Strategy.UdpDbankRefresh, "dbankcloud v2 · периодические фейки");
+        picker.AddNumbered(prefix, game, Strategy.UdpTrueconfRefresh, "TrueConf · периодические фейки");
+        picker.AddNumbered(prefix, game, Strategy.UdpDbankWindow, "dbankcloud v2 · 20 пакетов");
     }
 
     private void ConfigureNavigation()
@@ -756,12 +763,12 @@ internal sealed partial class MainWindow : Form
         AddAboutButton(author, "Steam", "https://steamcommunity.com/sharedfiles/filedetails/?id=3839586340", 195);
 
         var sources = new Panel { BackColor = Surface, AccessibleName = "Авторы источников" };
-        sources.SetBounds(34, 320, 380, 167);
+        sources.SetBounds(34, 320, 380, 194);
         aboutPage.Controls.Add(sources);
         var sourcesHeading = new Label { Text = "Авторы источников", Font = new Font("Segoe UI Semibold", 11) };
         sourcesHeading.SetBounds(12, 12, 356, 25);
         sources.Controls.Add(sourcesHeading);
-        var names = new[] { "Flowseal", "bol-van", "kinlay0", "Hellcat-95" };
+        var names = new[] { "Flowseal", "bol-van", "kinlay0", "Hellcat-95", "Dunterbabochka" };
         for (var index = 0; index < names.Length; index++)
         {
             var name = names[index];

@@ -31,4 +31,4 @@
 
 ## Источники и лицензии
 
-Используются [zapret2](https://github.com/bol-van/zapret2), стратегии [Flowseal](https://github.com/Flowseal/zapret-discord-youtube) и [kinlay0](https://github.com/kinlay0/zapret2-discord-youtube-strats), а также [usque](https://github.com/Diniboy1123/usque). Лицензии компонентов находятся в папках `licenses` и `warp`.
+Используются [zapret2](https://github.com/bol-van/zapret2), стратегии [Flowseal](https://github.com/Flowseal/zapret-discord-youtube), [kinlay0](https://github.com/kinlay0/zapret2-discord-youtube-strats) и UDP-шаблоны [Zapret 2 NEXT](https://github.com/Dunterbabochka/zapret2-next), а также [usque](https://github.com/Diniboy1123/usque). Лицензии компонентов находятся в папках `licenses` и `warp`.
