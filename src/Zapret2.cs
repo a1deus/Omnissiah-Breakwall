@@ -7,6 +7,8 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text.RegularExpressions;
 
+internal enum GameUdpProbe { None, Darktide, SpaceMarine2 }
+
 // One process owns every selected profile. Specific rules precede broad lists.
 internal static class Zapret2
 {
@@ -57,13 +59,18 @@ internal static class Zapret2
 
     internal static string Arguments(string profiles, StrategySelection<Strategy> darktide,
         StrategySelection<WarpStrategy> warp, StrategySelection<ServiceStrategy> discord,
-        StrategySelection<ServiceStrategy> youtube, StrategySelection<Strategy> spaceMarine, string spaceMarineEchoFile = null)
+        StrategySelection<ServiceStrategy> youtube, StrategySelection<Strategy> spaceMarine, string spaceMarineEchoFile = null,
+        GameUdpProbe udpProbe = GameUdpProbe.None)
     {
         var dt = darktide.BuiltIn != Strategy.None;
         var sm = spaceMarine.BuiltIn != Strategy.None;
         var ds = discord.Imported != null || discord.BuiltIn != ServiceStrategy.None;
         var yt = youtube.Imported != null || youtube.BuiltIn != ServiceStrategy.None;
         var wp = warp.BuiltIn != WarpStrategy.None;
+        if (udpProbe != GameUdpProbe.None && udpProbe != GameUdpProbe.Darktide && udpProbe != GameUdpProbe.SpaceMarine2)
+            throw new ArgumentOutOfRangeException("udpProbe");
+        if ((udpProbe == GameUdpProbe.Darktide && !dt) || (udpProbe == GameUdpProbe.SpaceMarine2 && !sm))
+            throw new InvalidOperationException("Для UDP-проверки должна быть включена стратегия соответствующей игры.");
         if (!dt && !sm && !ds && !yt && !wp) return null;
         var rules = new List<string>();
         var tcp = new List<string>();
@@ -178,8 +185,25 @@ internal static class Zapret2
         var filter = "!impostor and !loopback and (!tcp or tcp.Syn or tcp.Rst or tcp.Fin or tcp.PayloadLength>0) and (" +
             string.Join(" or ", scopes) + ") and ((outbound and " + PublicPeer("DstAddr") +
             ") or (inbound and " + PublicPeer("SrcAddr") + "))";
-        return capture + " --wf-tcp-empty=0 --ctrack-disable=0 --wf-priority=10 --wf-raw=\"" +
+        var applications = (dt ? GameApplications("darktide", "Darktide.exe", udpProbe == GameUdpProbe.Darktide) : "") +
+            (sm ? GameApplications("space-marine-2", SpaceMarineUdpOwnership.GameProcessName + ".exe", udpProbe == GameUdpProbe.SpaceMarine2) : "");
+        return capture + applications + " --wf-tcp-empty=0 --ctrack-disable=0 --wf-priority=10 --wf-raw=\"" +
             filter + "\" " + string.Join(" ", lua) + " " + string.Join(" ", blobs) + inlineBlobs + " " + body;
+    }
+
+    private static string GameApplications(string name, string gameExecutable, bool probing)
+    {
+        var processes = gameExecutable;
+        if (probing)
+        {
+            // The current executable may be renamed. Never store its path or
+            // allow a probe process in the normal power-button configuration.
+            var executable = Path.GetFileName(System.Windows.Forms.Application.ExecutablePath);
+            if (string.IsNullOrEmpty(executable) || executable.IndexOfAny(new[] { ',', ':', '@', '"', '\r', '\n' }) >= 0)
+                throw new InvalidOperationException("Имя EXE программы не поддерживается фильтром UDP-автоподбора.");
+            processes += "," + executable;
+        }
+        return " --applist=\"" + name + ":" + processes + "\"";
     }
 
     // Exact LAN exclusions of bundled winws2 1.0.7's default constructor.
@@ -313,7 +337,7 @@ internal static class Zapret2
     {
         var hosts = HostList(profiles, game + ".txt") + exclusions;
         rules.Add(WebRule(game + "-tls", "tcp", "443", "tls", hosts, GameTls(profiles, strategy).Replace("{key}", game + "-tls")));
-        rules.Add(WebRule(game + "-quic", "udp", "443", "quic", hosts, Quic(6)));
+        rules.Add(WebRule(game + "-quic", "udp", "443", "quic", hosts + " --filter-applist=" + game, Quic(6)));
         if (!spaceMarine)
             rules.Add(WebRule(game + "-http", "tcp", "80", "http", hosts, StandardHttp));
         else
@@ -392,7 +416,8 @@ internal static class Zapret2
             case Strategy.UdpDbankWindow: recipe = GameFake("quic_dbank2", 2, 20); break;
             default: throw new ArgumentOutOfRangeException("strategy");
         }
-        return "--name=" + name + " --filter-udp=" + ports + ipsets + " " + recipe;
+        var application = name == "darktide-udp" ? "darktide" : "space-marine-2";
+        return "--name=" + name + " --filter-udp=" + ports + ipsets + " --filter-applist=" + application + " " + recipe;
     }
     private static string GameRefresh(string blob)
     {

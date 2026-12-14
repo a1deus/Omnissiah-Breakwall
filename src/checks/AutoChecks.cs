@@ -40,8 +40,44 @@ public sealed class AutoCheckRunner : MarshalByRefObject
     {
         this.root=root;this.scratch=scratch;Directory.CreateDirectory(scratch);
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
-        Acceptance();Backend();WarpCleanup();OwnedProcesses();Subprocess();UdpChecks.Run(scratch);SpaceMarineChecks.Run(root,scratch);Ui();
+        Acceptance();GameProcessFilters();Backend();WarpCleanup();OwnedProcesses();Subprocess();UdpChecks.Run(scratch);SpaceMarineChecks.Run(root,scratch);Ui();
         Console.WriteLine("AUTOSELECT: SCOPE, RESPONSE VALIDATION, ISOLATED PLANS, PROGRESS, FAILURE, CANCELLATION, CLEANUP, UI, APPLY AND PERSISTENCE OK; NO EXTERNAL NETWORK/FILTER/TUNNEL");
+    }
+    void GameProcessFilters()
+    {
+        var game=new StrategySelection<Strategy>(Strategy.Standard);
+        var noGame=new StrategySelection<Strategy>(Strategy.None);
+        var warp=new StrategySelection<WarpStrategy>(WarpStrategy.Standard);
+        var service=new StrategySelection<ServiceStrategy>(ServiceStrategy.Standard);
+        var scope=Path.Combine(scratch,"process-scope.txt");File.WriteAllText(scope,"1.1.1.1\n");
+        Func<GameUdpProbe,string> build=probe=>Zapret2.Arguments(Path.Combine(root,"profiles"),game,warp,service,service,game,scope,probe);
+        var normal=build(GameUdpProbe.None);
+        var self=Path.GetFileName(Application.ExecutablePath);
+        foreach(var probe in new[]{GameUdpProbe.None,GameUdpProbe.Darktide,GameUdpProbe.SpaceMarine2}) {
+            var args=build(probe);
+            Need(args.Contains("--applist=\"darktide:Darktide.exe"+(probe==GameUdpProbe.Darktide?","+self:"")+"\""),"DT probe owner isolation");
+            Need(args.Contains("--applist=\"space-marine-2:Warhammer 40000 Space Marine 2 - Retail.exe"+(probe==GameUdpProbe.SpaceMarine2?","+self:"")+"\""),"SM probe owner isolation");
+            var rules=args.Split(new[]{" --new "},StringSplitOptions.None);
+            foreach(var name in new[]{"darktide-udp","darktide-quic","space-marine-2-udp","space-marine-2-quic","space-marine-2-echo"}) {
+                var rule=rules.Single(r=>r.Contains("--name="+name+" "));
+                Need(rule.Contains("--filter-applist="+(name.StartsWith("darktide-")?"darktide":"space-marine-2")),"Missing game process scope: "+name);
+                Need(!rule.Contains("--filter-applist-neg"),"Unknown/foreign process must not match game rule");
+            }
+            foreach(var rule in rules.Where(r=>r.Contains("--name=warp-")||r.Contains("--name=discord-")||r.Contains("--name=youtube-")||r.Contains("--filter-tcp=")))
+                Need(!rule.Contains("--filter-applist="),"Non-game UDP behavior changed");
+        }
+        Need(build(GameUdpProbe.None)==normal,"Probe authorization leaked to ordinary launch");
+        bool rejected=false;
+        try{Zapret2.Arguments(Path.Combine(root,"profiles"),noGame,warp,service,service,game,null,GameUdpProbe.Darktide);}catch(InvalidOperationException){rejected=true;}
+        Need(rejected,"Disabled game accepted probe authorization");
+        rejected=false;
+        try{build((GameUdpProbe)99);}catch(ArgumentOutOfRangeException){rejected=true;}
+        Need(rejected,"Invalid probe scope accepted");
+        foreach(AutoGroup group in Enum.GetValues(typeof(AutoGroup))) {
+            var candidate=new AutoCandidate{Group=group};
+            Need(candidate.UdpProbe==(group==AutoGroup.Darktide?GameUdpProbe.Darktide:group==AutoGroup.SpaceMarine2?GameUdpProbe.SpaceMarine2:GameUdpProbe.None),"Auto-session probe routing");
+        }
+        Console.WriteLine("GAME UDP PROCESS FILTERS: GAME/QUIC/ECHO SCOPES, PER-GAME TEMPORARY PROBE OWNER, NORMAL-LAUNCH RESET AND SERVICE ISOLATION OK");
     }
     void Acceptance()
     {

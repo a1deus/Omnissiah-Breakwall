@@ -23,6 +23,8 @@ internal sealed class AutoCandidate
     public StrategySelection<ServiceStrategy> Youtube = new StrategySelection<ServiceStrategy>(ServiceStrategy.None);
     public StrategySelection<WarpStrategy> Warp = new StrategySelection<WarpStrategy>(WarpStrategy.None);
     public bool Adaptive { get { return (Id ?? "").IndexOf("Circular", StringComparison.OrdinalIgnoreCase) >= 0; } }
+    public GameUdpProbe UdpProbe { get { return Group == AutoGroup.Darktide ? GameUdpProbe.Darktide :
+        Group == AutoGroup.SpaceMarine2 ? GameUdpProbe.SpaceMarine2 : GameUdpProbe.None; } }
 }
 
 internal sealed class AutoResult
@@ -92,7 +94,7 @@ internal sealed class AutoSession : IAutoSession
         if (warp.OtherVpnActive())
             throw new AutoEnvironmentException("Обнаружен другой VPN или WARP. Подбор остановлен, чтобы не смешивать результаты.");
         var started = await Task.Run(() => engine.Start(candidate.Darktide, candidate.Warp,
-            candidate.Discord, candidate.Youtube, candidate.SpaceMarine, cancellation, candidate.SpaceMarineEchoAddresses), cancellation);
+            candidate.Discord, candidate.Youtube, candidate.SpaceMarine, cancellation, candidate.SpaceMarineEchoAddresses, candidate.UdpProbe), cancellation);
         if (!started) throw new InvalidOperationException("Для проверки не выбрана стратегия.");
         if (candidate.Group == AutoGroup.Warp)
         {

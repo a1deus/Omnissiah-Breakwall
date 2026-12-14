@@ -61,10 +61,11 @@ internal sealed class Engine : IDisposable
 
     public bool Start(StrategySelection<Strategy> darktide, StrategySelection<WarpStrategy> warp,
         StrategySelection<ServiceStrategy> discord, StrategySelection<ServiceStrategy> youtube,
-        StrategySelection<Strategy> spaceMarine, CancellationToken cancellation, string[] spaceMarineEchoAddresses = null)
+        StrategySelection<Strategy> spaceMarine, CancellationToken cancellation, string[] spaceMarineEchoAddresses = null,
+        GameUdpProbe udpProbe = GameUdpProbe.None)
     {
         cancellation.ThrowIfCancellationRequested();
-        var basicArguments = Arguments(darktide, warp, discord, youtube, spaceMarine);
+        var basicArguments = Zapret2.Arguments(Path.Combine(Root, "profiles"), darktide, warp, discord, youtube, spaceMarine, null, udpProbe);
         if (basicArguments == null) return false;
         EnsureNoOtherFilters();
 
@@ -85,7 +86,7 @@ internal sealed class Engine : IDisposable
                     File.WriteAllLines(spaceMarineScopeFile, addresses.Distinct().ToArray(), new UTF8Encoding(false));
                 }
             }
-            var arguments = spaceMarineScopeFile == null ? basicArguments : Zapret2.Arguments(Path.Combine(Root, "profiles"), darktide, warp, discord, youtube, spaceMarine, spaceMarineScopeFile);
+            var arguments = spaceMarineScopeFile == null ? basicArguments : Zapret2.Arguments(Path.Combine(Root, "profiles"), darktide, warp, discord, youtube, spaceMarine, spaceMarineScopeFile, udpProbe);
             if (arguments == null) return false;
             job = CreateKillJob();
             var info = Info(arguments);

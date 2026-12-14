@@ -119,6 +119,14 @@ public sealed class CheckRunner : MarshalByRefObject
             var rules=a.Split(new[]{" --new "},StringSplitOptions.None);
             var names=rules.Select(r=>Regex.Match(r,@"--name=(\S+)").Groups[1].Value).ToArray();
             Need(names.All(n=>n.Length>0)&&names.Distinct().Count()==names.Length,"Missing/duplicate profile name");
+            Need(a.Contains("--applist=\"darktide:Darktide.exe\"")==(c[0]!="None"),"DT normal process list");
+            Need(a.Contains("--applist=\"space-marine-2:Warhammer 40000 Space Marine 2 - Retail.exe\"")==(c[1]!="None"),"SM normal process list");
+            foreach(var r in rules) {
+                var name=Regex.Match(r,@"--name=(\S+)").Groups[1].Value;
+                var gameUdp=r.Contains("--filter-udp=")&&(name.StartsWith("darktide-")||name.StartsWith("space-marine-2-"));
+                if(gameUdp)Need(r.Contains("--filter-applist="+(name.StartsWith("darktide-")?"darktide":"space-marine-2")),"Game UDP missing process gate: "+name);
+                else Need(!r.Contains("--filter-applist="),"Process gate leaked to another profile: "+name);
+            }
             var keys=Regex.Matches(a,@"circular:key=([^:\s]+)").Cast<Match>().Select(m=>m.Groups[1].Value).ToArray();
             Need(keys.Distinct().Count()==keys.Length,"Circular counters shared across profiles");
             var extendedDt=c[0].StartsWith("Udp",StringComparison.Ordinal);
@@ -271,11 +279,16 @@ public sealed class CheckRunner : MarshalByRefObject
             foreach(var w in warps.Skip(1))
                 cases.Add(new[]{"CommunityAlt10","UdpDbankRefresh",w,"Zapret2DiscordCircular","Zapret2YoutubeCircular",scope});
         }
+        foreach(var strategy in games.Skip(1)) {
+            cases.Add(new[]{strategy,"None","None","None","None",null,"Darktide"});
+            cases.Add(new[]{"None",strategy,"None","None","None",Path.Combine(scratch,"synthetic-echo-4.txt"),"SpaceMarine2"});
+        }
         using(var compiler=new OfflineFilterCompiler(Path.Combine(runtime,"WinDivert.dll")))
         using(var log=new StreamWriter(Path.Combine(scratch,"dry-run.log"))) foreach(var c in cases) {
             var a=Arguments(c[0],c[1],c[2],c[3],c[4]); if(a==null) continue;
-            if(c.Length==6) a=(string)app.GetType("Zapret2").GetMethod("Arguments",BindingFlags.Static|BindingFlags.NonPublic)
-                .Invoke(null,new[]{(object)Path.Combine(root,"profiles"),Pick(game,c[0]),Pick(warp,c[2]),Pick(service,c[3]),Pick(service,c[4]),Pick(game,c[1]),c[5]});
+            if(c.Length>=6) a=(string)app.GetType("Zapret2").GetMethod("Arguments",BindingFlags.Static|BindingFlags.NonPublic)
+                .Invoke(null,new[]{(object)Path.Combine(root,"profiles"),Pick(game,c[0]),Pick(warp,c[2]),Pick(service,c[3]),Pick(service,c[4]),Pick(game,c[1]),c[5],
+                    Enum.Parse(app.GetType("GameUdpProbe"),c.Length==7?c[6]:"None")});
             var bundle=Path.Combine(root,"engine","zapret2");
             var filterFile=Path.Combine(scratch,"filter-"+count.ToString("D3")+".txt");
             var info=new ProcessStartInfo(Path.Combine(runtime,"winws2.exe"),"--dry-run --wf-save=\""+filterFile+"\" "+a) {
