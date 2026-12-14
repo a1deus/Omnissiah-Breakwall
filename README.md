@@ -1,5 +1,7 @@
 # Omnissiah Breakwall
 
+Версия приложения: **1.5.5**. Ядро: **zapret2 v1.0.9**.
+
 Программа для обхода сетевых ограничений в **Darktide**, **Space Marine 2**, **YouTube**, **Discord** и **Cloudflare WARP** на Windows 10/11 x64.
 
 ## Быстрый старт
