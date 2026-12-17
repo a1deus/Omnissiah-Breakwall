@@ -20,8 +20,9 @@ internal sealed class Warp : IDisposable
     private static readonly string Bundle = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "warp");
     private static readonly string Executable = Path.Combine(Bundle, "usque.exe");
     private static readonly string AppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-    // Keep the existing registration available to both versions of the launcher.
-    private static readonly string LocalDirectory = Path.Combine(AppData, "Omnissiah Darktide Local");
+    private static readonly string LocalDirectory = Path.Combine(Program.LocalDataDirectory, "warp");
+    private static readonly string PreviousLocalDirectory = Path.Combine(AppData, "Omnissiah Darktide Local");
+    private static readonly string PreviousLocalConfig = Path.Combine(PreviousLocalDirectory, "warp-masque.dpapi");
     private static readonly string LegacyDirectory = Path.Combine(AppData, "Omnissiah Darktide");
     private static readonly string LegacyConfig = Path.Combine(LegacyDirectory, "warp-masque.json");
     private static readonly string LegacyProtectedConfig = Path.Combine(Environment.GetFolderPath(
@@ -33,27 +34,35 @@ internal sealed class Warp : IDisposable
     private readonly List<string> routes = new List<string>();
     private Process tunnel;
     private SafeFileHandle job;
+    private string sessionConfig;
+    private bool checkAdapter;
     private volatile bool connected;
     private int ipv4Index, ipv6Index;
 
     public bool Installed { get { return official.Installed || (File.Exists(Executable) && File.Exists(Path.Combine(Bundle, "wintun.dll"))); } }
     public bool UsesOfficialClient { get { return official.Installed; } }
-    public bool Registered { get { return File.Exists(Config) || File.Exists(LegacyProtectedConfig) || File.Exists(LegacyConfig); } }
+    public bool Registered { get { return File.Exists(Config) || File.Exists(PreviousLocalConfig) || File.Exists(LegacyProtectedConfig) || File.Exists(LegacyConfig); } }
     public bool OwnsConnection { get { return official.OwnsConnection || tunnel != null; } }
+    public bool HasOwnedResources { get { return OwnsConnection || job != null || routes.Count != 0 || sessionConfig != null || checkAdapter; } }
     public bool BuiltInNeedsStop { get { return tunnel != null && (tunnel.HasExited || OtherVpnActive()); } }
     private bool ProcessRunning { get { return tunnel != null && !tunnel.HasExited; } }
     private bool Running { get { return ProcessRunning && connected; } }
 
     public bool OtherVpnActive(bool allowOfficialAdapter = false)
     {
-        return NetworkInterface.GetAllNetworkInterfaces().Any(nic =>
+        return ActiveVpnAdapters(allowOfficialAdapter).Any();
+    }
+
+    internal IEnumerable<string> ActiveVpnAdapters(bool allowOfficialAdapter = false)
+    {
+        return NetworkInterface.GetAllNetworkInterfaces().Where(nic =>
             nic.Name != adapterName && nic.OperationalStatus == OperationalStatus.Up &&
             !(allowOfficialAdapter && Regex.IsMatch(nic.Name + " " + nic.Description, @"Cloudflare\s*WARP", RegexOptions.IgnoreCase)) &&
             !Regex.IsMatch(nic.Name + " " + nic.Description, "6to4|Teredo|ISATAP", RegexOptions.IgnoreCase) &&
             (nic.NetworkInterfaceType == NetworkInterfaceType.Tunnel || (int)nic.NetworkInterfaceType == 53 ||
              Regex.IsMatch(nic.Name + " " + nic.Description,
                  "Cloudflare|WireGuard|Wintun|Amnezia|Tailscale|OpenVPN|TAP-Windows|NordLynx|VPN",
-                 RegexOptions.IgnoreCase)));
+                 RegexOptions.IgnoreCase))).Select(nic => nic.Id);
     }
 
     public Task<string> ConnectOfficial(CancellationToken cancellation)
@@ -67,15 +76,24 @@ internal sealed class Warp : IDisposable
         if (OtherVpnActive()) return "WARP пропущен: обнаружен другой активный VPN.";
         Directory.CreateDirectory(RuntimeDirectory);
         ClearRuntimeConfigs(RuntimeDirectory);
+        ClearRuntimeConfigs(Path.Combine(PreviousLocalDirectory, "warp-runtime"));
         ClearRuntimeConfigs(Path.Combine(LegacyDirectory, "warp-runtime"));
         var runtimeConfig = Path.Combine(RuntimeDirectory, "session-" + Guid.NewGuid().ToString("N") + ".json");
+        sessionConfig = runtimeConfig;
         try
         {
             await PrepareConfig(runtimeConfig, cancellation);
             cancellation.ThrowIfCancellationRequested();
             return await ConnectTunnel(runtimeConfig, ReadConfig(File.ReadAllBytes(runtimeConfig)), cancellation);
         }
-        finally { File.Delete(runtimeConfig); }
+        finally { RemoveSessionConfig(); }
+    }
+
+    private void RemoveSessionConfig()
+    {
+        if (sessionConfig == null) return;
+        File.Delete(sessionConfig);
+        sessionConfig = null;
     }
 
     private static void ClearRuntimeConfigs(string directory)
@@ -110,19 +128,19 @@ internal sealed class Warp : IDisposable
                 {
                     if (OtherVpnActive())
                     {
-                        await Disconnect();
+                        await Disconnect(false);
                         return "WARP пропущен: обнаружен другой активный VPN.";
                     }
                     await AddRoutes(useHttp2 ? h2 : h3, cancellation);
                     if (!Running) throw new InvalidOperationException("Соединение MASQUE прервалось при настройке маршрутов.");
                     return ConnectedMessage;
                 }
-                await Disconnect();
+                await Disconnect(false);
             }
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception error) { failure = error; }
-        await Disconnect();
+        await Disconnect(false);
         if (failure != null) throw new InvalidOperationException(failure.Message, failure);
         return "WARP не подключился.";
     }
@@ -130,13 +148,14 @@ internal sealed class Warp : IDisposable
     private static async Task PrepareConfig(string runtimeConfig, CancellationToken cancellation)
     {
         var hasLocalConfig = File.Exists(Config);
-        var migrateProtected = !hasLocalConfig && File.Exists(LegacyProtectedConfig);
-        var migrateJson = !hasLocalConfig && !migrateProtected && File.Exists(LegacyConfig);
-        var register = !hasLocalConfig && !migrateProtected && !migrateJson;
+        var previousLocal = !hasLocalConfig && File.Exists(PreviousLocalConfig);
+        var migrateProtected = !hasLocalConfig && !previousLocal && File.Exists(LegacyProtectedConfig);
+        var migrateJson = !hasLocalConfig && !previousLocal && !migrateProtected && File.Exists(LegacyConfig);
+        var register = !hasLocalConfig && !previousLocal && !migrateProtected && !migrateJson;
         byte[] data;
-        if (hasLocalConfig || migrateProtected)
+        if (hasLocalConfig || previousLocal || migrateProtected)
         {
-            var source = hasLocalConfig ? Config : LegacyProtectedConfig;
+            var source = hasLocalConfig ? Config : previousLocal ? PreviousLocalConfig : LegacyProtectedConfig;
             data = ProtectedData.Unprotect(File.ReadAllBytes(source), null, DataProtectionScope.CurrentUser);
         }
         else if (migrateJson)
@@ -208,6 +227,7 @@ internal sealed class Warp : IDisposable
             job = Engine.CreateKillJob();
             child.Start();
             tunnel = child;
+            checkAdapter = true;
             if (!Engine.AssignProcessToJobObject(job, child.Handle))
                 throw new System.ComponentModel.Win32Exception();
             child.BeginErrorReadLine();
@@ -216,7 +236,7 @@ internal sealed class Warp : IDisposable
         catch
         {
             if (tunnel == null) child.Dispose();
-            Dispose();
+            StopTunnel();
             throw;
         }
     }
@@ -254,7 +274,9 @@ internal sealed class Warp : IDisposable
         cancellation.ThrowIfCancellationRequested();
     }
 
-    public async Task Disconnect()
+    public Task Disconnect() { return Disconnect(true); }
+
+    private async Task Disconnect(bool removeConfig)
     {
         Exception failure = null;
         try { await official.Disconnect(); }
@@ -262,22 +284,49 @@ internal sealed class Warp : IDisposable
         // An official-client failure must not skip cleanup of our own tunnel.
         try
         {
-            if (tunnel != null) for (var index = routes.Count - 1; index >= 0; index--)
+            for (var index = routes.Count - 1; index >= 0; index--)
             {
                 if (!NetworkInterface.GetAllNetworkInterfaces().Any(nic => nic.Name == adapterName)) break;
-                try { await Route("delete", routes[index]); }
+                try
+                {
+                    await Route("delete", routes[index]);
+                    routes.RemoveAt(index);
+                }
                 catch (Exception error) { failure = error; }
             }
         }
         catch (Exception error) { if (failure == null) failure = error; }
         finally
         {
-            try { Dispose(); }
+            try { StopTunnel(); }
             catch (Exception error) { if (failure == null) failure = error; }
         }
-        if (official.OwnsConnection || tunnel != null ||
-            (failure != null && NetworkInterface.GetAllNetworkInterfaces().Any(nic => nic.Name == adapterName)))
+        if (removeConfig)
+        {
+            try { RemoveSessionConfig(); }
+            catch (Exception error) { if (failure == null) failure = error; }
+        }
+        // Routes belong to the temporary adapter. If it is gone, Windows
+        // removes those routes even if netsh could not delete one explicitly.
+        if (routes.Count != 0 && !NetworkInterface.GetAllNetworkInterfaces().Any(nic => nic.Name == adapterName))
+            routes.Clear();
+        if (checkAdapter && tunnel == null)
+        {
+            var wait = Stopwatch.StartNew();
+            while (AdapterIsUp() && wait.ElapsedMilliseconds < 2500) await Task.Delay(100);
+            checkAdapter = AdapterIsUp();
+            if (!checkAdapter && !NetworkInterface.GetAllNetworkInterfaces().Any(nic => nic.Name == adapterName))
+                routes.Clear();
+        }
+        if (official.OwnsConnection || tunnel != null || job != null || routes.Count != 0 || checkAdapter ||
+            (removeConfig && sessionConfig != null) || failure is ProcessCleanupException)
             throw new InvalidOperationException("Не удалось полностью отключить проверочное подключение WARP.", failure);
+    }
+
+    private bool AdapterIsUp()
+    {
+        return NetworkInterface.GetAllNetworkInterfaces().Any(nic =>
+            nic.Name == adapterName && nic.OperationalStatus == OperationalStatus.Up);
     }
 
     private Task Route(string verb, string prefix)
@@ -311,13 +360,14 @@ internal sealed class Warp : IDisposable
                 var output = command.StandardOutput.ReadToEndAsync();
                 var errors = command.StandardError.ReadToEndAsync();
                 await WaitForCommand(command, timeout, cancellation, "Компонент WARP не ответил вовремя.");
+                Engine.StopOwnedCommand(commandJob, command);
                 var result = (await output) + (await errors);
                 cancellation.ThrowIfCancellationRequested();
                 if (command.ExitCode != 0)
                     throw new InvalidOperationException(includeOutput ? result.Trim() :
                         "Не удалось зарегистрировать устройство WARP. Код " + command.ExitCode + ".");
             }
-            finally { Engine.StopOwnedProcess(command); }
+            finally { if (!commandJob.IsClosed) Engine.StopOwnedCommand(commandJob, command); }
         }
     }
 
@@ -339,15 +389,25 @@ internal sealed class Warp : IDisposable
         throw new TimeoutException(timeoutMessage);
     }
 
+    private void StopTunnel()
+    {
+        try { if (job != null) { Engine.StopOwnedJob(job); job = null; } }
+        finally
+        {
+            if (tunnel != null)
+            {
+                Engine.StopOwnedProcess(tunnel);
+                tunnel.Dispose();
+                tunnel = null;
+                connected = false;
+            }
+        }
+    }
+
     public void Dispose()
     {
-        if (job != null) { job.Dispose(); job = null; }
-        if (tunnel == null) return;
-        Engine.StopOwnedProcess(tunnel);
-        tunnel.Dispose();
-        tunnel = null;
-        connected = false;
-        routes.Clear();
+        try { StopTunnel(); }
+        finally { RemoveSessionConfig(); }
     }
 }
 
@@ -465,6 +525,7 @@ internal sealed class OfficialWarp
                 var stdout = process.StandardOutput.ReadToEndAsync();
                 var stderr = process.StandardError.ReadToEndAsync();
                 await Warp.WaitForCommand(process, 5000, cancellation, "Официальный клиент Cloudflare WARP не ответил.");
+                Engine.StopOwnedCommand(commandJob, process);
                 var output = (await stdout).Trim();
                 var error = (await stderr).Trim();
                 cancellation.ThrowIfCancellationRequested();
@@ -472,7 +533,7 @@ internal sealed class OfficialWarp
                     throw new InvalidOperationException("Cloudflare WARP: " + (error.Length > 0 ? error : output));
                 return output;
             }
-            finally { Engine.StopOwnedProcess(process); }
+            finally { if (!commandJob.IsClosed) Engine.StopOwnedCommand(commandJob, process); }
         }
     }
 }

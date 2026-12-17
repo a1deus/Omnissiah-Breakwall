@@ -20,6 +20,8 @@ using System.Windows.Forms;
 internal static class Program
 {
     public const string Name = "Omnissiah Breakwall";
+    internal static readonly string LocalDataDirectory = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Name);
 
     [STAThread]
     private static void Main(string[] args)
@@ -58,8 +60,7 @@ internal static class Program
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            var preferencesPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                Name, "strategies.txt");
+            var preferencesPath = Path.Combine(LocalDataDirectory, "strategies.txt");
             using (var window = new MainWindow(preferencesPath, fromWindows))
             {
                 if (ready != null)
@@ -114,6 +115,8 @@ internal sealed partial class MainWindow : Form
     private readonly string preferencesPath;
     private readonly bool fromWindows;
     private bool active;
+    private bool cleanupPending;
+    private bool SessionNeedsStop { get { return active || cleanupPending || warp.OwnsConnection; } }
     private bool busy;
     private CancellationTokenSource connectionAttempt;
     private bool allowClose;
@@ -274,6 +277,11 @@ internal sealed partial class MainWindow : Form
         discordStrategy.SelectionChanged += SavePreferences;
         youtubeStrategy.SelectionChanged += SavePreferences;
         warpStrategy.SelectionChanged += SavePreferences;
+        darktideStrategy.FavoritesChanged += SavePreferences;
+        spaceMarineStrategy.FavoritesChanged += SavePreferences;
+        discordStrategy.FavoritesChanged += SavePreferences;
+        youtubeStrategy.FavoritesChanged += SavePreferences;
+        warpStrategy.FavoritesChanged += SavePreferences;
         useWarp.CheckedChanged += SavePreferences;
         trayMode.CheckedChanged += (sender, args) =>
         {
@@ -579,8 +587,8 @@ internal sealed partial class MainWindow : Form
             var release = availableUpdate;
             package = await Task.Run(() => release.DownloadPackage());
             updateMessage.Text = "Подготавливаем замену файлов…";
-            if ((active || warp.OwnsConnection) && !await StopSession())
-                throw new InvalidOperationException("Не удалось остановить WARP.");
+            if (SessionNeedsStop && !await StopSession())
+                throw new InvalidOperationException("Не удалось подтвердить остановку сетевого фильтра или WARP.");
             await Task.Run(() => ReleaseUpdate.StartInstaller(package));
             allowClose = exitRequested = true;
             Close();
@@ -620,17 +628,16 @@ internal sealed partial class MainWindow : Form
         };
         content.ContentsResized += (sender, args) => content.Height = args.NewRectangle.Height + 4;
         content.Text =
-            "Лаунчер хранит выбранные стратегии и состояние галочки WARP локально в профиле Windows. " +
+            "Лаунчер хранит выбранные и избранные стратегии и состояние галочки WARP локально в профиле Windows. " +
             "Лаунчер не отправляет эти настройки или диагностические отчёты разработчику.\n\n" +
             "При нажатии «Проверить обновления» лаунчер запрашивает сведения о последнем релизе у GitHub. " +
             "Если пользователь подтверждает установку, он скачивает архив из GitHub Releases. " +
             "GitHub получает IP соединения и обычные данные HTTP-запроса.\n\n" +
-            "При запуске автоподбора лаунчер делает тестовые запросы к сервисам выбранных групп. " +
-            "Эти сервисы получают IP соединения. Список результатов остаётся в памяти приложения и не отправляется разработчику.\n\n" +
-            "Для UDP-проверки Darktide лаунчер читает адреса серверов только из строк подключения в недавних локальных логах игры. " +
-            "Логи не копируются. Найденные адреса используются в памяти для коротких UDP-запросов со случайным идентификатором; " +
-            "игровые билеты и идентификатор аккаунта не используются. Адреса и ответы не сохраняются и не отправляются разработчику.\n\n" +
+            "При быстрой проверке лаунчер делает тестовые запросы к сервисам выбранных групп, которые получают IP соединения. " +
+            "В Darktide лаунчер читает новые события входа, хаба и матча из журнала. Если журнал запаздывает, он проверяет в окне игры две кнопки выбора персонажа или, при загрузке миссии, область полос здоровья отряда. Изображения не сохраняются и не передаются. " +
+            "Список результатов остаётся в памяти приложения и не отправляется разработчику.\n\n" +
             "При включённом обходе Space Marine 2 лаунчер локально распознаёт её диагностические UDP-запросы и запоминает адреса узлов. " +
+            "В автоподборе он сопоставляет запрос игры с ответом в памяти. " +
             "Кэш адресов со сроком годности сутки шифруется Windows в профиле пользователя. Для работающего фильтра создаётся временный список адресов " +
             "в том же профиле; он удаляется при штатной остановке. Эти данные не включаются в папку программы и не отправляются разработчику. " +
             "Содержимое пакетов, случайные идентификаторы запросов и данные аккаунта не сохраняются.\n\n" +
@@ -670,16 +677,17 @@ internal sealed partial class MainWindow : Form
             "Начните с основного варианта для нужной игры или сервиса. Ненужные группы можно перевести в «Выключено». " +
             "Если подключение не работает, остановите фильтр, выберите другую стратегию для проблемной группы и включите его снова. " +
             "Проверяйте результат в самой игре или приложении. Для Discord отдельно проверьте сообщения, изображения и голос. " +
-            "Приложение запоминает выбранные варианты. Во время подключения повторное нажатие на «Подождите» отменяет попытку.");
+            "Звезда справа добавляет стратегию в избранное и поднимает её в списке. Выбранная стратегия и избранное сохраняются отдельно. " +
+            "Во время подключения повторное нажатие на «Подождите» отменяет попытку.");
         AddInstructionSection(sections, "Автоподбор",
             "Остановите фильтр и откройте «Автоподбор» на главном экране. Отметьте нужные группы и нажмите «Запустить подбор». " +
             "Ход проверки показан в процентах; той же кнопкой можно остановить подбор. После завершения появятся прошедшие проверку варианты. " +
             "Кнопка «Применить» сохраняет вариант в настройках. Чтобы запустить его, вернитесь на главный экран и нажмите «Включить». " +
-            "Для Darktide проверяются TLS-сервисы и UDP-ответ игровых серверов. Адреса автоматически берутся из недавних локальных логов: " +
-            "если адресов нет, запустите игру до попытки входа в хаб, закройте её и повторите подбор. Загрузка логов и ввод IP не нужны. " +
-            "Для Space Marine 2 проверяются TLS и UDP-эхо диагностических узлов. Перед первым подбором включите обход для игры, " +
-            "запустите её до меню, затем закройте игру и остановите обход: адреса сохранятся автоматически на сутки. " +
-            "Вход в матч, стабильность игры, голос Discord, видео и QUIC тестом не подтверждаются. " +
+            "Игровая проверка запускается вместе с автоподбором. Начать вход можно с титульного экрана. Если игра показывает ошибку, закройте её и повторите вход в игре. " +
+            "Для Darktide дождитесь готовности стратегии. Войдите с титульного экрана. Оставьте нижние кнопки выбора персонажа видимыми. Если меню уже открылось, нажмите «Начать», даже если журнал ещё не обновился. Пройдите через Моунингстар в сетевой матч. При первой подтверждённой ошибке подключения дождитесь следующего кода и повторите вход с титульного экрана. После загрузки матча подбор Darktide завершится автоматически. " +
+            "В Space Marine 2 после проверки TLS и UDP нажмите «Я в матче», когда загрузится сетевая миссия. Кнопка «Пропустить» меняет стратегию. Для одной игры доступно «Искать дальше». " +
+            "После попытки проверочный фильтр останавливается. Результаты относятся к текущей сети. " +
+            "Голос Discord и воспроизведение видео YouTube проверяйте в самих приложениях. " +
             "При выборе WARP проверяется реальное подключение туннеля; применение результата само по себе туннель не включает.");
         AddInstructionSection(sections, "Cloudflare WARP",
             "Если смена стратегий не помогает, остановите фильтр и отметьте «Подключить WARP» на главном экране. " +
@@ -929,6 +937,11 @@ internal sealed partial class MainWindow : Form
                     case "Discord": discordStrategy.Restore(value); break;
                     case "YouTube": youtubeStrategy.Restore(value); break;
                     case "WarpStrategy": warpStrategy.Restore(value); break;
+                    case "DarktideFavorites": darktideStrategy.RestoreFavorites(value); break;
+                    case "SpaceMarine2Favorites": spaceMarineStrategy.RestoreFavorites(value); break;
+                    case "DiscordFavorites": discordStrategy.RestoreFavorites(value); break;
+                    case "YouTubeFavorites": youtubeStrategy.RestoreFavorites(value); break;
+                    case "WarpFavorites": warpStrategy.RestoreFavorites(value); break;
                     case "WARP":
                         bool enabled;
                         if (bool.TryParse(value, out enabled)) useWarp.Checked = enabled;
@@ -957,7 +970,7 @@ internal sealed partial class MainWindow : Form
 
     private bool WritePreferences()
     {
-        var temporary = preferencesPath + ".tmp";
+        var temporary = preferencesPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(preferencesPath));
@@ -967,6 +980,11 @@ internal sealed partial class MainWindow : Form
                 "Discord=" + discordStrategy.Selected,
                 "YouTube=" + youtubeStrategy.Selected,
                 "WarpStrategy=" + warpStrategy.Selected,
+                "DarktideFavorites=" + darktideStrategy.Favorites,
+                "SpaceMarine2Favorites=" + spaceMarineStrategy.Favorites,
+                "DiscordFavorites=" + discordStrategy.Favorites,
+                "YouTubeFavorites=" + youtubeStrategy.Favorites,
+                "WarpFavorites=" + warpStrategy.Favorites,
                 "WARP=" + useWarp.Checked,
                 "Tray=" + trayMode.Checked,
                 "StartFilter=" + startFilter.Checked
@@ -977,6 +995,12 @@ internal sealed partial class MainWindow : Form
         }
         catch (IOException error) { ShowPreferencesError("Не удалось сохранить настройки.", error); }
         catch (UnauthorizedAccessException error) { ShowPreferencesError("Не удалось сохранить настройки.", error); }
+        finally
+        {
+            try { File.Delete(temporary); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
         return false;
     }
 
@@ -1003,15 +1027,28 @@ internal sealed partial class MainWindow : Form
         private readonly Panel viewport = new Panel();
         private readonly DarkScrollBar scrollBar;
         private readonly ToolStripControlHost host;
+        private readonly List<KeyValuePair<StrategySelection<T>, string>> catalog =
+            new List<KeyValuePair<StrategySelection<T>, string>>();
         private readonly Dictionary<string, int> savedChoices = new Dictionary<string, int>(StringComparer.Ordinal);
+        private readonly HashSet<string> favorites = new HashSet<string>(StringComparer.Ordinal);
         private int selectedIndex;
 
         public StrategySelection<T> Selected { get; private set; }
         public IEnumerable<KeyValuePair<StrategySelection<T>, string>> Choices
         {
-            get { return options.Items.Cast<KeyValuePair<StrategySelection<T>, string>>(); }
+            get { return catalog; }
         }
+        public IEnumerable<KeyValuePair<StrategySelection<T>, string>> LiveChoices
+        {
+            get
+            {
+                return catalog.Skip(1).OrderByDescending(item => item.Key.ToString() == Selected.ToString())
+                    .ThenByDescending(item => favorites.Contains(item.Key.ToString()));
+            }
+        }
+        public string Favorites { get { return string.Join(",", catalog.Skip(1).Select(item => item.Key.ToString()).Where(favorites.Contains)); } }
         public event EventHandler SelectionChanged;
+        public event EventHandler FavoritesChanged;
 
         public StrategyPicker(string service, T disabled)
         {
@@ -1024,6 +1061,7 @@ internal sealed partial class MainWindow : Form
             ForeColor = Primary;
             TextAlign = ContentAlignment.MiddleCenter;
             options.AccessibleName = AccessibleName;
+            options.AccessibleDescription = "Пробел добавляет выделенную стратегию в избранное или убирает её. Enter выбирает стратегию.";
             options.BorderStyle = BorderStyle.None;
             options.BackColor = Field;
             options.ForeColor = Primary;
@@ -1038,11 +1076,15 @@ internal sealed partial class MainWindow : Form
             options.KeyboardSelectionChanged += (sender, args) => RevealSelectedOption();
             options.MouseClick += (sender, args) =>
             {
-                if (args.Button == MouseButtons.Left) Commit(options.IndexFromPoint(args.Location));
+                if (args.Button != MouseButtons.Left) return;
+                var index = options.IndexFromPoint(args.Location);
+                if (index >= 0 && args.X >= options.ClientSize.Width - StarWidth) ToggleFavorite(index);
+                else Commit(index);
             };
             options.KeyDown += (sender, args) =>
             {
                 if (args.KeyCode == Keys.Enter) Commit(options.SelectedIndex);
+                else if (args.KeyCode == Keys.Space) ToggleFavorite(options.SelectedIndex);
                 else if (args.KeyCode == Keys.Escape) menu.Close();
                 else if (args.KeyCode == Keys.PageUp || args.KeyCode == Keys.PageDown)
                 {
@@ -1086,13 +1128,16 @@ internal sealed partial class MainWindow : Form
 
         private void AddNumbered(string prefix, string service, StrategySelection<T> value, string description, string[] aliases)
         {
-            var code = prefix + options.Items.Count.ToString("D2", CultureInfo.InvariantCulture);
+            var code = prefix + catalog.Count.ToString("D2", CultureInfo.InvariantCulture);
             Add(value, code + " - " + service + " · " + description, aliases);
         }
 
         private void Add(StrategySelection<T> value, string label, string[] aliases)
         {
-            var index = options.Items.Add(new KeyValuePair<StrategySelection<T>, string>(value, label));
+            var index = catalog.Count;
+            var choice = new KeyValuePair<StrategySelection<T>, string>(value, label);
+            catalog.Add(choice);
+            options.Items.Add(choice);
             savedChoices.Add(value.ToString(), index);
             foreach (var alias in aliases) savedChoices.Add(alias, index);
             if (index == 0) Select(index);
@@ -1104,6 +1149,17 @@ internal sealed partial class MainWindow : Form
             if (savedChoices.TryGetValue(value, out index)) Select(index);
         }
 
+        public void RestoreFavorites(string value)
+        {
+            favorites.Clear();
+            foreach (var id in value.Split(','))
+            {
+                int index;
+                if (savedChoices.TryGetValue(id, out index) && index != 0)
+                    favorites.Add(catalog[index].Key.ToString());
+            }
+        }
+
         private KeyValuePair<StrategySelection<T>, string> Option(int index)
         {
             return (KeyValuePair<StrategySelection<T>, string>)options.Items[index];
@@ -1112,7 +1168,7 @@ internal sealed partial class MainWindow : Form
         private void Select(int index)
         {
             selectedIndex = index;
-            var item = Option(index);
+            var item = catalog[index];
             Selected = item.Key;
             Text = item.Value;
             AccessibleDescription = Text;
@@ -1121,11 +1177,40 @@ internal sealed partial class MainWindow : Form
         private void Commit(int index)
         {
             if (index < 0) return;
-            var changed = index != selectedIndex;
-            Select(index);
+            var catalogIndex = savedChoices[Option(index).Key.ToString()];
+            var changed = catalogIndex != selectedIndex;
+            Select(catalogIndex);
             menu.Close();
             Focus();
             if (changed && SelectionChanged != null) SelectionChanged(this, EventArgs.Empty);
+        }
+
+        private int StarWidth { get { return Math.Max(30, options.ItemHeight); } }
+
+        private void ReorderOptions(string focusedId)
+        {
+            options.BeginUpdate();
+            try
+            {
+                options.Items.Clear();
+                foreach (var item in catalog.OrderByDescending(item => favorites.Contains(item.Key.ToString())))
+                {
+                    var index = options.Items.Add(item);
+                    if (item.Key.ToString() == focusedId) options.SelectedIndex = index;
+                }
+            }
+            finally { options.EndUpdate(); }
+        }
+
+        private void ToggleFavorite(int index)
+        {
+            if (index < 0) return;
+            var id = Option(index).Key.ToString();
+            if (savedChoices[id] == 0) return;
+            if (!favorites.Add(id)) favorites.Remove(id);
+            ReorderOptions(id);
+            RevealSelectedOption();
+            if (FavoritesChanged != null) FavoritesChanged(this, EventArgs.Empty);
         }
 
         private void DrawOption(object sender, DrawItemEventArgs args)
@@ -1134,11 +1219,23 @@ internal sealed partial class MainWindow : Form
             var selected = (args.State & DrawItemState.Selected) != 0;
             using (var background = new SolidBrush(selected ? Border : Field))
                 args.Graphics.FillRectangle(background, args.Bounds);
-            var foreground = args.Index == selectedIndex ? Color.FromArgb(255, 183, 111) : Primary;
+            var item = Option(args.Index);
+            var id = item.Key.ToString();
+            var accent = Color.FromArgb(255, 183, 111);
+            var foreground = savedChoices[id] == selectedIndex ? accent : Primary;
             var textBounds = Rectangle.Inflate(args.Bounds, -12, 0);
-            TextRenderer.DrawText(args.Graphics, Option(args.Index).Value, options.Font, textBounds, foreground,
+            textBounds.Width = Math.Max(0, textBounds.Width - StarWidth);
+            TextRenderer.DrawText(args.Graphics, item.Value, options.Font, textBounds, foreground,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis |
                 TextFormatFlags.NoPrefix);
+            if (savedChoices[id] != 0)
+            {
+                var favorite = favorites.Contains(id);
+                var starBounds = new Rectangle(args.Bounds.Right - StarWidth, args.Bounds.Top, StarWidth, args.Bounds.Height);
+                using (var symbolFont = new Font("Segoe UI Symbol", options.Font.Size + 2))
+                    TextRenderer.DrawText(args.Graphics, favorite ? "★" : "☆", symbolFont, starBounds,
+                        favorite ? accent : Secondary, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            }
             args.DrawFocusRectangle();
         }
 
@@ -1146,6 +1243,7 @@ internal sealed partial class MainWindow : Form
         {
             base.OnClick(args);
             options.Font = Font;
+            ReorderOptions(Selected.ToString());
             var rowHeight = Math.Max(Height, Font.Height + 8);
             var listHeight = rowHeight * options.Items.Count;
             var height = Math.Min(MaximumDropDownHeight, listHeight + menu.Padding.Vertical);
@@ -1164,7 +1262,6 @@ internal sealed partial class MainWindow : Form
             var below = workingArea.Bottom - PointToScreen(new Point(0, Height)).Y;
             var above = PointToScreen(Point.Empty).Y - workingArea.Top;
             var openAbove = below < height && above > below;
-            options.SelectedIndex = selectedIndex;
             RevealSelectedOption();
             menu.Show(this, new Point(0, openAbove ? -height : Height));
             options.Focus();
@@ -1506,7 +1603,7 @@ internal sealed partial class MainWindow : Form
             return;
         }
         if (busy || installingUpdate) return;
-        if (active || warp.OwnsConnection)
+        if (SessionNeedsStop)
         {
             await StopSession();
             return;
@@ -1559,6 +1656,7 @@ internal sealed partial class MainWindow : Form
         {
             if (cancellation.IsCancellationRequested) return;
             diagnostics = error.ToString();
+            if (!active) cleanupPending = engine.HasOwnedResources || warp.HasOwnedResources;
             message.Text = active ? "Фильтр запущен. Ошибка Cloudflare WARP." : error.Message;
         }
     }
@@ -1615,31 +1713,35 @@ internal sealed partial class MainWindow : Form
             diagnostics = error.ToString();
             message.Text = "Ошибка при остановке фильтра. Откройте подробности.";
         }
-        finally { active = false; }
-        return !warp.OwnsConnection;
+        finally
+        {
+            active = false;
+            cleanupPending = engine.HasOwnedResources || warp.HasOwnedResources;
+        }
+        return !cleanupPending;
     }
 
     private void RefreshControls()
     {
         var warpActive = warp.OwnsConnection;
-        var sessionActive = active || warpActive;
+        var sessionActive = SessionNeedsStop;
         var cancelling = connectionAttempt != null && connectionAttempt.IsCancellationRequested;
         var canCancel = connectionAttempt != null && !cancelling;
         status.Text = cancelling ? "Отменяем подключение" : busy ? "Пожалуйста, подождите" :
-            active ? "Фильтр включён" : warpActive ? "WARP включён" : "Фильтр выключен";
+            cleanupPending ? "Требуется остановка" : active ? "Фильтр включён" : warpActive ? "WARP включён" : "Фильтр выключен";
         status.ForeColor = sessionActive ? Primary : Secondary;
         toggle.Active = sessionActive;
         toggle.Busy = busy;
         toggle.Text = cancelling ? "Отмена…" : busy ? "Подождите" :
-            active ? "Выключить" : warpActive ? "Отключить WARP" : "Включить";
+            cleanupPending ? "Повторить остановку" : active ? "Выключить" : warpActive ? "Отключить WARP" : "Включить";
         toggle.AccessibleDescription = canCancel ? "Повторное нажатие отменяет подключение." : null;
         toggle.Enabled = (!busy || canCancel) && !installingUpdate;
         toggle.Invalidate();
         tray.Text = Program.Name + " — " + status.Text;
         traySwitch.Text = canCancel ? "Отменить подключение" : busy ? toggle.Text :
-            active ? "Выключить фильтр" : warpActive ? "Отключить WARP" : "Включить фильтр";
+            cleanupPending ? "Повторить остановку" : active ? "Выключить фильтр" : warpActive ? "Отключить WARP" : "Включить фильтр";
         traySwitch.Enabled = toggle.Enabled;
-        trayExit.Enabled = !busy && !installingUpdate;
+        trayExit.Enabled = (!busy || autoSelecting) && !installingUpdate;
         updateButton.Enabled = !busy && !checkingUpdate && !installingUpdate;
         updateButton.Text = availableUpdate == null ? "Проверить обновления" :
             "Установить v" + availableUpdate.Version.ToString(3);
@@ -1664,19 +1766,22 @@ internal sealed partial class MainWindow : Form
             args.Cancel = true;
             return;
         }
+        if (autoSelecting)
+        {
+            args.Cancel = true;
+            closeAfterAuto = exitRequested || !trayMode.Checked || args.CloseReason != CloseReason.UserClosing;
+            if (!closeAfterAuto) Hide();
+            autoAttempt.Cancel();
+            RefreshAutoControls();
+            return;
+        }
         if (trayMode.Checked && !exitRequested && args.CloseReason == CloseReason.UserClosing)
         {
             args.Cancel = true;
             Hide();
             return;
         }
-        if (autoSelecting)
-        {
-            args.Cancel = true; closeAfterAuto = true;
-            autoAttempt.Cancel(); RefreshAutoControls();
-            return;
-        }
-        if (allowClose || (!busy && !active && !warp.OwnsConnection)) return;
+        if (allowClose || (!busy && !SessionNeedsStop)) return;
         args.Cancel = true;
         if (busy)
         {
@@ -1705,8 +1810,8 @@ internal sealed partial class MainWindow : Form
             tray.Dispose();
             trayMenu.Dispose();
             help.Dispose();
-            warp.Dispose();
-            engine.Dispose();
+            try { warp.Dispose(); }
+            finally { engine.Dispose(); }
             if (logo.Image != null) logo.Image.Dispose();
             if (Icon != null) Icon.Dispose();
         }

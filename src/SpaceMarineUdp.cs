@@ -17,7 +17,7 @@ internal interface ISpaceMarineTargets
 internal sealed class SpaceMarineEchoCache : ISpaceMarineTargets
 {
     internal static readonly SpaceMarineEchoCache Default = new SpaceMarineEchoCache(Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Omnissiah Breakwall", "sm2-echo.dpapi"), () => DateTime.UtcNow);
+        Program.LocalDataDirectory, "sm2-echo.dpapi"), () => DateTime.UtcNow);
     private readonly string path;
     private readonly Func<DateTime> now;
     private readonly object gate = new object();

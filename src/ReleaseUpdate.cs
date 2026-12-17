@@ -25,8 +25,7 @@ internal sealed class ReleaseUpdate
     private const int DownloadLimit = 128 * 1024 * 1024;
     private static readonly Regex TagPattern = new Regex(@"\Av[0-9]+\.[0-9]+\.[0-9]+\z");
     private static readonly Regex DigestPattern = new Regex(@"\Asha256:([0-9a-fA-F]{64})\z");
-    private static readonly string WorkRoot = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Program.Name, "updates");
+    private static readonly string WorkRoot = Path.Combine(Program.LocalDataDirectory, "updates");
     private static readonly string[] PackageDirectories = { "engine", "profiles", "warp", "src", "licenses" };
     private static readonly string[] PackageRootFiles = { Launcher, "README.md", "Инструкция.txt", "LICENSE", "LICENSE.txt" };
     // Explicit retirement list: never delete arbitrary user files or IP/host lists.

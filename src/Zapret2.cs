@@ -104,9 +104,7 @@ internal static class Zapret2
         }
         if (sm)
         {
-            var ranges = ExtendedGame(spaceMarine.BuiltIn) ?
-                ReadRanges(profiles, Engine.SpaceMarineSharedIps, Engine.SpaceMarineUdpIps, AwsGameIps) :
-                ReadRanges(profiles, Engine.SpaceMarineSharedIps, Engine.SpaceMarineUdpIps);
+            var ranges = SpaceMarineUdpRanges(profiles, spaceMarine.BuiltIn);
             AddUdpCapture(scopes, udpOut, Engine.SpaceMarineUdpPorts, ranges, false);
             if (spaceMarine.BuiltIn == Strategy.CommunityAlt10)
                 AddUdpCapture(scopes, udpIn, Engine.SpaceMarineUdpPorts, ranges, true);
@@ -364,6 +362,13 @@ internal static class Zapret2
     internal static bool ExtendedGame(Strategy strategy)
     {
         return strategy >= Strategy.UdpNextDbank && strategy <= Strategy.UdpDbankWindow;
+    }
+
+    internal static string[] SpaceMarineUdpRanges(string profiles, Strategy strategy)
+    {
+        return ExtendedGame(strategy) ?
+            ReadRanges(profiles, Engine.SpaceMarineSharedIps, Engine.SpaceMarineUdpIps, AwsGameIps) :
+            ReadRanges(profiles, Engine.SpaceMarineSharedIps, Engine.SpaceMarineUdpIps);
     }
 
     private static string GameUdpRule(string profiles, string name, string ports, Strategy strategy, string ipsets)

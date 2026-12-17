@@ -43,8 +43,7 @@ internal sealed class Engine : IDisposable
     internal const string DiscordTlsPorts = "2053,2083,2087,2096,8443";
     private static readonly string Root = AppDomain.CurrentDomain.BaseDirectory;
     private static readonly string DirectoryPath = Path.Combine(Root, "engine");
-    private static readonly string RuntimeRoot = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Omnissiah Breakwall", "engine");
+    private static readonly string RuntimeRoot = Path.Combine(Program.LocalDataDirectory, "engine");
     private static readonly string Zapret2Directory = Path.Combine(DirectoryPath, "zapret2");
     private readonly Queue<string> output = new Queue<string>();
     private readonly List<Process> processes = new List<Process>();
@@ -53,6 +52,7 @@ internal sealed class Engine : IDisposable
     private string spaceMarineScopeFile;
 
     public bool Running { get { return processes.Count != 0 && processes.All(process => !process.HasExited); } }
+    public bool HasOwnedResources { get { return job != null || processes.Count != 0 || spaceMarineDiscovery != null || spaceMarineScopeFile != null; } }
 
     public string Details
     {
@@ -62,7 +62,7 @@ internal sealed class Engine : IDisposable
     public bool Start(StrategySelection<Strategy> darktide, StrategySelection<WarpStrategy> warp,
         StrategySelection<ServiceStrategy> discord, StrategySelection<ServiceStrategy> youtube,
         StrategySelection<Strategy> spaceMarine, CancellationToken cancellation, string[] spaceMarineEchoAddresses = null,
-        GameUdpProbe udpProbe = GameUdpProbe.None)
+        GameUdpProbe udpProbe = GameUdpProbe.None, SpaceMarineEchoObservation spaceMarineTraffic = null)
     {
         cancellation.ThrowIfCancellationRequested();
         var basicArguments = Zapret2.Arguments(Path.Combine(Root, "profiles"), darktide, warp, discord, youtube, spaceMarine, null, udpProbe);
@@ -80,11 +80,14 @@ internal sealed class Engine : IDisposable
                 {
                     if (addresses.Length > 64 || addresses.Any(value => { System.Net.IPAddress ip; return !System.Net.IPAddress.TryParse(value, out ip) || !SpaceMarineEchoCache.Valid(ip); }))
                         throw new InvalidOperationException("Недопустимые адреса UDP-диагностики.");
-                    var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Omnissiah Breakwall", "runtime");
+                    var directory = Path.Combine(Program.LocalDataDirectory, "runtime");
                     Directory.CreateDirectory(directory);
                     spaceMarineScopeFile = Path.Combine(directory, "sm2-scope-" + Guid.NewGuid().ToString("N") + ".txt");
                     File.WriteAllLines(spaceMarineScopeFile, addresses.Distinct().ToArray(), new UTF8Encoding(false));
                 }
+                if (spaceMarineTraffic != null)
+                    spaceMarineTraffic.ConfigureScope(Zapret2.SpaceMarineUdpRanges(Path.Combine(Root, "profiles"),
+                        spaceMarine.BuiltIn).Concat(addresses));
             }
             var arguments = spaceMarineScopeFile == null ? basicArguments : Zapret2.Arguments(Path.Combine(Root, "profiles"), darktide, warp, discord, youtube, spaceMarine, spaceMarineScopeFile, udpProbe);
             if (arguments == null) return false;
@@ -94,7 +97,8 @@ internal sealed class Engine : IDisposable
             if (!Running) throw new InvalidOperationException("Процесс сетевого фильтра завершился при запуске.");
             if (spaceMarine.BuiltIn != Strategy.None)
             {
-                spaceMarineDiscovery = SpaceMarineDiscovery.TryStart(Path.Combine(Path.GetDirectoryName(info.FileName), "WinDivert.dll"), SpaceMarineEchoCache.Default);
+                spaceMarineDiscovery = SpaceMarineDiscovery.TryStart(Path.Combine(Path.GetDirectoryName(info.FileName), "WinDivert.dll"),
+                    SpaceMarineEchoCache.Default, observation: spaceMarineTraffic);
                 if (spaceMarineDiscovery == null) lock (output) output.Enqueue("Space Marine 2: локальное получение UDP-адресов недоступно. Проверьте файлы WinDivert и перезапустите программу.");
             }
         }
@@ -105,6 +109,8 @@ internal sealed class Engine : IDisposable
         }
         return true;
     }
+
+    public bool ObservingGame { get { return spaceMarineDiscovery != null && spaceMarineDiscovery.Observing; } }
 
     internal static void EnsureNoOtherFilters()
     {
@@ -133,6 +139,7 @@ internal sealed class Engine : IDisposable
             child.BeginErrorReadLine();
             if (WaitForExit(child, 900, cancellation))
             {
+                StopOwnedJob(job);
                 child.WaitForExit();
                 throw new InvalidOperationException(Path.GetFileName(info.FileName) +
                     " завершился при запуске. Код " + child.ExitCode + ".");
@@ -199,7 +206,7 @@ internal sealed class Engine : IDisposable
         };
         var runtime = PrepareRuntime(sources);
         return new ProcessStartInfo(Path.Combine(runtime, Zapret2.Executable), arguments) {
-            WorkingDirectory = bundle, UseShellExecute = false, CreateNoWindow = true,
+            WorkingDirectory = runtime, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true
         };
     }
@@ -271,7 +278,7 @@ internal sealed class Engine : IDisposable
         catch (Exception error) { failure = error; }
         try
         {
-            if (job != null) { job.Dispose(); job = null; }
+            if (job != null) { StopOwnedJob(job); job = null; }
         }
         catch (Exception error) { if (failure == null) failure = error; }
         foreach (var process in processes.ToArray())
@@ -286,7 +293,7 @@ internal sealed class Engine : IDisposable
         }
         // Retain handles for processes whose exit was not confirmed, so a
         // subsequent Stop can retry. Never terminate processes by name.
-        if (spaceMarineScopeFile != null)
+        if (spaceMarineScopeFile != null && processes.Count == 0 && job == null && spaceMarineDiscovery == null)
         {
             try { File.Delete(spaceMarineScopeFile); spaceMarineScopeFile = null; }
             catch (Exception error) { if (failure == null) failure = error; }
@@ -301,6 +308,39 @@ internal sealed class Engine : IDisposable
         catch (InvalidOperationException) { if (!process.HasExited) throw; }
         if (!process.WaitForExit(2000))
             throw new InvalidOperationException("Не удалось остановить проверочный процесс.");
+    }
+
+    internal static void StopOwnedJob(SafeFileHandle job)
+    {
+        if (job.IsClosed) return;
+        if (!TerminateJobObject(job, 1)) throw new System.ComponentModel.Win32Exception();
+        var time = Stopwatch.StartNew();
+        do
+        {
+            JobAccounting accounting;
+            if (!QueryInformationJobObject(job, 1, out accounting, (uint)Marshal.SizeOf(typeof(JobAccounting)), IntPtr.Zero))
+                throw new System.ComponentModel.Win32Exception();
+            if (accounting.ActiveProcesses == 0)
+            {
+                job.Dispose();
+                return;
+            }
+            Thread.Sleep(30);
+        } while (time.ElapsedMilliseconds < 3000);
+        throw new InvalidOperationException("Windows не подтвердил остановку группы проверочных процессов.");
+    }
+
+    internal static void StopOwnedCommand(SafeFileHandle job, Process process)
+    {
+        try
+        {
+            try { StopOwnedJob(job); }
+            finally { StopOwnedProcess(process); }
+        }
+        catch (Exception error)
+        {
+            throw new ProcessCleanupException("Не подтверждена остановка проверочной команды.", error);
+        }
     }
 
     internal static SafeFileHandle CreateKillJob()
@@ -341,6 +381,13 @@ internal sealed class Engine : IDisposable
         public UIntPtr ProcessMemory, JobMemory, PeakProcessMemory, PeakJobMemory;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobAccounting
+    {
+        public long UserTime, KernelTime, PeriodUserTime, PeriodKernelTime;
+        public uint PageFaultCount, TotalProcesses, ActiveProcesses, TotalTerminatedProcesses;
+    }
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeFileHandle CreateJobObject(IntPtr attributes, string name);
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -349,4 +396,18 @@ internal sealed class Engine : IDisposable
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool AssignProcessToJobObject(SafeFileHandle job, IntPtr process);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool TerminateJobObject(SafeFileHandle job, uint exitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool QueryInformationJobObject(SafeFileHandle job, int type, out JobAccounting accounting,
+        uint length, IntPtr returnLength);
+}
+
+internal sealed class ProcessCleanupException : InvalidOperationException
+{
+    public ProcessCleanupException(string message, Exception error) : base(message, error) { }
 }

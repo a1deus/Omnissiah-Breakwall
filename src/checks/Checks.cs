@@ -292,7 +292,7 @@ public sealed class CheckRunner : MarshalByRefObject
             var bundle=Path.Combine(root,"engine","zapret2");
             var filterFile=Path.Combine(scratch,"filter-"+count.ToString("D3")+".txt");
             var info=new ProcessStartInfo(Path.Combine(runtime,"winws2.exe"),"--dry-run --wf-save=\""+filterFile+"\" "+a) {
-                WorkingDirectory=bundle,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true
+                WorkingDirectory=runtime,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true
             };
             info.EnvironmentVariables["PATH"]=Path.Combine(root,"engine")+";"+Environment.GetEnvironmentVariable("PATH");
             info.EnvironmentVariables["__COMPAT_LAYER"]="RunAsInvoker";
