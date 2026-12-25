@@ -40,7 +40,7 @@ public sealed class AutoCheckRunner : MarshalByRefObject
     {
         this.root=root;this.scratch=scratch;Directory.CreateDirectory(scratch);
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
-        Acceptance();GameProcessFilters();Backend();LiveGame();WarpCleanup();OwnedProcesses();Subprocess();UdpChecks.Run(scratch);SpaceMarineChecks.Run(root,scratch);Ui();
+        Acceptance();GameProcessFilters();CustomGameProfiles();Backend();LiveGame();WarpCleanup();OwnedProcesses();Subprocess();UdpChecks.Run(scratch);SpaceMarineChecks.Run(root,scratch);Ui();
         Console.WriteLine("AUTOSELECT: SCOPE, RESPONSE VALIDATION, ISOLATED PLANS, PROGRESS, FAILURE, CANCELLATION, CLEANUP, UI, APPLY AND PERSISTENCE OK; NO EXTERNAL NETWORK/FILTER/TUNNEL");
     }
     void LiveGame()
@@ -238,6 +238,40 @@ public sealed class AutoCheckRunner : MarshalByRefObject
         Wait(selector.Run(candidates, null, CancellationToken.None));
         Need(session.Starts==1 && session.Stops==2 && !selector.Results.Single().Passed, "Filter failure must stop game group");
     }
+    void CustomGameProfiles()
+    {
+        var a = new CustomGame("A", @"C:\Games\Game Alpha.exe", "443, 27015-27020,27018-27025", "27015", true);
+        var b = new CustomGame("B", "Beta.exe", "", "27015", true);
+        var off = new CustomGame("Off", "Disabled.exe", "1234", "", false);
+        Need(a.Executable == "Game Alpha.exe" && a.Tcp == "443,27015-27025", "Custom game normalization");
+        Need(CustomGame.Parse(a.Serialize().Substring("Game=".Length)).Serialize() == a.Serialize(), "Profile round trip");
+        var game = new StrategySelection<Strategy>(Strategy.None);
+        var warp = new StrategySelection<WarpStrategy>(WarpStrategy.None);
+        var service = new StrategySelection<ServiceStrategy>(ServiceStrategy.None);
+        Func<CustomGame[], string> build = items => Zapret2.Arguments(Path.Combine(root, "profiles"),
+            game, warp, service, service, game, customGames: items);
+        Need(build(new[] { off }) == null, "Disabled game started the filter");
+        var args = build(new[] { a, b, off });
+        Need(args.Contains(@"--applist=""custom0:Game Alpha.exe""") && args.Contains(@"--applist=""custom1:Beta.exe""") &&
+            !args.Contains("Disabled.exe"), "Game process list");
+        foreach (var rule in args.Split(new[] { " --new " }, StringSplitOptions.None))
+        {
+            var id = rule.Contains("--name=custom0-") ? "custom0" : "custom1";
+            Need(rule.Contains("--filter-applist=" + id), "Unscoped custom game rule");
+        }
+        Need(!build(new[] { b }).Contains("tcp.DstPort"), "UDP-only game captured TCP");
+        Need(!build(new[] { new CustomGame("TCP", "Game.exe", "5000", "", true) }).Contains("udp.DstPort"),
+            "TCP-only game captured UDP");
+        foreach (var input in new[] { "0", "65536", "20-10", "1,,2", "1 --new" })
+        {
+            bool rejected = false;
+            try { new CustomGame("Test", "Game.exe", input, "", true); }
+            catch (ArgumentException) { rejected = true; }
+            Need(rejected, "Accepted invalid port list");
+        }
+        Console.WriteLine("CUSTOM GAMES: PROFILE ROUND TRIP, PORT VALIDATION AND PROCESS SCOPES OK");
+    }
+
     void GameProcessFilters()
     {
         var game=new StrategySelection<Strategy>(Strategy.Standard);
