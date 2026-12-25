@@ -62,10 +62,10 @@ internal sealed class Engine : IDisposable
     public bool Start(StrategySelection<Strategy> darktide, StrategySelection<WarpStrategy> warp,
         StrategySelection<ServiceStrategy> discord, StrategySelection<ServiceStrategy> youtube,
         StrategySelection<Strategy> spaceMarine, CancellationToken cancellation, string[] spaceMarineEchoAddresses = null,
-        GameUdpProbe udpProbe = GameUdpProbe.None, SpaceMarineEchoObservation spaceMarineTraffic = null)
+        GameUdpProbe udpProbe = GameUdpProbe.None, SpaceMarineEchoObservation spaceMarineTraffic = null, CustomGame[] customGames = null)
     {
         cancellation.ThrowIfCancellationRequested();
-        var basicArguments = Zapret2.Arguments(Path.Combine(Root, "profiles"), darktide, warp, discord, youtube, spaceMarine, null, udpProbe);
+        var basicArguments = Zapret2.Arguments(Path.Combine(Root, "profiles"), darktide, warp, discord, youtube, spaceMarine, null, udpProbe, customGames);
         if (basicArguments == null) return false;
         EnsureNoOtherFilters();
 
@@ -89,8 +89,10 @@ internal sealed class Engine : IDisposable
                     spaceMarineTraffic.ConfigureScope(Zapret2.SpaceMarineUdpRanges(Path.Combine(Root, "profiles"),
                         spaceMarine.BuiltIn).Concat(addresses));
             }
-            var arguments = spaceMarineScopeFile == null ? basicArguments : Zapret2.Arguments(Path.Combine(Root, "profiles"), darktide, warp, discord, youtube, spaceMarine, spaceMarineScopeFile, udpProbe);
+            var arguments = spaceMarineScopeFile == null ? basicArguments : Zapret2.Arguments(Path.Combine(Root, "profiles"), darktide, warp, discord, youtube, spaceMarine, spaceMarineScopeFile, udpProbe, customGames);
             if (arguments == null) return false;
+            if (arguments.Length + RuntimeRoot.Length + 100 >= 32767)
+                throw new InvalidOperationException("Слишком много правил. Сократите список активных игр или объедините диапазоны портов.");
             job = CreateKillJob();
             var info = Info(arguments);
             StartProcess(info, cancellation);

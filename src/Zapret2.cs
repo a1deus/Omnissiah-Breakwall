@@ -60,7 +60,7 @@ internal static class Zapret2
     internal static string Arguments(string profiles, StrategySelection<Strategy> darktide,
         StrategySelection<WarpStrategy> warp, StrategySelection<ServiceStrategy> discord,
         StrategySelection<ServiceStrategy> youtube, StrategySelection<Strategy> spaceMarine, string spaceMarineEchoFile = null,
-        GameUdpProbe udpProbe = GameUdpProbe.None)
+        GameUdpProbe udpProbe = GameUdpProbe.None, CustomGame[] customGames = null)
     {
         var dt = darktide.BuiltIn != Strategy.None;
         var sm = spaceMarine.BuiltIn != Strategy.None;
@@ -71,19 +71,44 @@ internal static class Zapret2
             throw new ArgumentOutOfRangeException("udpProbe");
         if ((udpProbe == GameUdpProbe.Darktide && !dt) || (udpProbe == GameUdpProbe.SpaceMarine2 && !sm))
             throw new InvalidOperationException("Для UDP-проверки должна быть включена стратегия соответствующей игры.");
-        if (!dt && !sm && !ds && !yt && !wp) return null;
+        var games = (customGames ?? new CustomGame[0]).Where(game => game.Enabled).ToArray();
+        if (!dt && !sm && !ds && !yt && !wp && games.Length == 0) return null;
         var rules = new List<string>();
         var tcp = new List<string>();
         var udpOut = new List<string>();
         var udpIn = new List<string>();
         var scopes = new List<string>();
+        var customApplications = new List<string>();
+        for (int index = 0; index < games.Length; index++)
+        {
+            var game = games[index];
+            var id = "custom" + index.ToString(CultureInfo.InvariantCulture);
+            customApplications.Add(GameApplications(id, game.Executable, false));
+            var process = " --filter-applist=" + id;
+            if (game.Tcp.Length != 0)
+            {
+                tcp.Add(game.Tcp);
+                rules.Add(WebRule(id + "-tls", "tcp", game.Tcp, "tls", process, StandardTls));
+                rules.Add(WebRule(id + "-http", "tcp", game.Tcp, "http", process, StandardHttp));
+                rules.Add("--name=" + id + "-tcp --filter-tcp=" + game.Tcp + process +
+                    " --out-range=-d1 --payload=all --lua-desync=multisplit:pos=1");
+            }
+            if (game.Udp.Length != 0)
+            {
+                AddUdpCapture(scopes, udpOut, game.Udp, null, false);
+                rules.Add(GameUdpRule(profiles, id + "-udp", game.Udp, Strategy.ActiveGameMinimal, "", id));
+            }
+        }
         if (dt || ds || yt || wp) tcp.Add("80");
-        tcp.Add("443");
+        if (dt || sm || ds || yt || wp) tcp.Add("443");
         if (sm) tcp.Add(Engine.SpaceMarineTcpPorts);
         if (ds) tcp.Add(Engine.DiscordTlsPorts);
         if (wp) tcp.Add("8443");
-        udpOut.Add("443"); // QUIC SNI is only known after capturing the Initial.
-        scopes.Add("(outbound and udp and udp.DstPort == 443)");
+        if (dt || sm || ds || yt || wp)
+        {
+            udpOut.Add("443"); // QUIC SNI is only known after capturing the Initial.
+            scopes.Add("(outbound and udp and udp.DstPort == 443)");
+        }
         if (wp)
         {
             var masque = ReadRanges(profiles, MasqueIps, ApiIps);
@@ -159,10 +184,15 @@ internal static class Zapret2
                 IpSet(profiles, Engine.SpaceMarineSharedIps) + IpSet(profiles, Engine.SpaceMarineUdpIps) +
                 (ExtendedGame(spaceMarine.BuiltIn) ? IpSet(profiles, AwsGameIps) : "")));
         var tcpPorts = Ports(tcp);
-        scopes.Add("((outbound and tcp and " + MatchPorts(tcpPorts, "tcp.DstPort") +
-            ") or (inbound and tcp and " + MatchPorts(tcpPorts, "tcp.SrcPort") + "))");
-        var capture = "--wf-tcp-in=" + tcpPorts + " --wf-tcp-out=" + tcpPorts +
-            " --wf-udp-out=" + Ports(udpOut) + (udpIn.Count == 0 ? "" : " --wf-udp-in=" + Ports(udpIn));
+        var capture = "";
+        if (tcpPorts.Length != 0)
+        {
+            scopes.Add("((outbound and tcp and " + MatchPorts(tcpPorts, "tcp.DstPort") +
+                ") or (inbound and tcp and " + MatchPorts(tcpPorts, "tcp.SrcPort") + "))");
+            capture = "--wf-tcp-in=" + tcpPorts + " --wf-tcp-out=" + tcpPorts;
+        }
+        if (udpOut.Count != 0) capture += " --wf-udp-out=" + Ports(udpOut);
+        if (udpIn.Count != 0) capture += " --wf-udp-in=" + Ports(udpIn);
         var bundle = Path.Combine(Path.GetDirectoryName(profiles), "engine", "zapret2");
         var engine = Path.GetDirectoryName(bundle);
         var body = string.Join(NextRule, rules);
@@ -185,7 +215,7 @@ internal static class Zapret2
             ") or (inbound and " + PublicPeer("SrcAddr") + "))";
         var applications = (dt ? GameApplications("darktide", "Darktide.exe", udpProbe == GameUdpProbe.Darktide) : "") +
             (sm ? GameApplications("space-marine-2", SpaceMarineUdpOwnership.GameProcessName + ".exe", udpProbe == GameUdpProbe.SpaceMarine2) : "");
-        return capture + applications + " --wf-tcp-empty=0 --ctrack-disable=0 --wf-priority=10 --wf-raw=\"" +
+        return capture.TrimStart() + applications + string.Concat(customApplications) + " --wf-tcp-empty=0 --ctrack-disable=0 --wf-priority=10 --wf-raw=\"" +
             filter + "\" " + string.Join(" ", lua) + " " + string.Join(" ", blobs) + inlineBlobs + " " + body;
     }
 
@@ -371,7 +401,7 @@ internal static class Zapret2
             ReadRanges(profiles, Engine.SpaceMarineSharedIps, Engine.SpaceMarineUdpIps);
     }
 
-    private static string GameUdpRule(string profiles, string name, string ports, Strategy strategy, string ipsets)
+    private static string GameUdpRule(string profiles, string name, string ports, Strategy strategy, string ipsets, string application = null)
     {
         string recipe;
         switch (strategy)
@@ -421,7 +451,7 @@ internal static class Zapret2
             case Strategy.UdpDbankWindow: recipe = GameFake("quic_dbank2", 2, 20); break;
             default: throw new ArgumentOutOfRangeException("strategy");
         }
-        var application = name == "darktide-udp" ? "darktide" : "space-marine-2";
+        if (application == null) application = name == "darktide-udp" ? "darktide" : "space-marine-2";
         return "--name=" + name + " --filter-udp=" + ports + ipsets + " --filter-applist=" + application + " " + recipe;
     }
     private static string GameRefresh(string blob)

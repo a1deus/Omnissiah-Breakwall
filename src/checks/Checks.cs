@@ -288,7 +288,7 @@ public sealed class CheckRunner : MarshalByRefObject
             var a=Arguments(c[0],c[1],c[2],c[3],c[4]); if(a==null) continue;
             if(c.Length>=6) a=(string)app.GetType("Zapret2").GetMethod("Arguments",BindingFlags.Static|BindingFlags.NonPublic)
                 .Invoke(null,new[]{(object)Path.Combine(root,"profiles"),Pick(game,c[0]),Pick(warp,c[2]),Pick(service,c[3]),Pick(service,c[4]),Pick(game,c[1]),c[5],
-                    Enum.Parse(app.GetType("GameUdpProbe"),c.Length==7?c[6]:"None")});
+                    Enum.Parse(app.GetType("GameUdpProbe"),c.Length==7?c[6]:"None"),null});
             var bundle=Path.Combine(root,"engine","zapret2");
             var filterFile=Path.Combine(scratch,"filter-"+count.ToString("D3")+".txt");
             var info=new ProcessStartInfo(Path.Combine(runtime,"winws2.exe"),"--dry-run --wf-save=\""+filterFile+"\" "+a) {

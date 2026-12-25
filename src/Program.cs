@@ -23,9 +23,13 @@ internal static class Program
     internal static readonly string LocalDataDirectory = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Name);
 
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+
     [STAThread]
     private static void Main(string[] args)
     {
+        SetCurrentProcessExplicitAppUserModelID("OmnissiahBreakwall.Launcher");
         int parent;
         if (args.Length == 3 && args[0] == ReleaseUpdate.ApplyArgument && int.TryParse(args[2], out parent))
         {
@@ -132,7 +136,8 @@ internal sealed partial class MainWindow : Form
         this.preferencesPath = preferencesPath;
         this.fromWindows = fromWindows;
         Text = Program.Name;
-        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        using (var stream = typeof(Program).Assembly.GetManifestResourceStream("omnissiah.ico"))
+            Icon = new Icon(stream, SystemInformation.IconSize);
         ClientSize = new Size(448, 671);
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -193,9 +198,10 @@ internal sealed partial class MainWindow : Form
 
         StyleAutoButton(openAuto);
         openAuto.Text = "Автоподбор";
-        openAuto.SetBounds(12, 54, 348, 34);
+        openAuto.SetBounds(12, 54, 170, 34);
         openAuto.Click += (sender, args) => ShowPage(autoPage);
         settings.Controls.Add(openAuto);
+        ConfigureGames(settings);
 
         useWarp.Text = "Подключить WARP";
         useWarp.AutoSize = true;
@@ -272,6 +278,7 @@ internal sealed partial class MainWindow : Form
         message.Text = IdleMessage;
         RefreshControls();
         RestorePreferences();
+        UpdateGamesButton();
         darktideStrategy.SelectionChanged += SavePreferences;
         spaceMarineStrategy.SelectionChanged += SavePreferences;
         discordStrategy.SelectionChanged += SavePreferences;
@@ -628,7 +635,7 @@ internal sealed partial class MainWindow : Form
         };
         content.ContentsResized += (sender, args) => content.Height = args.NewRectangle.Height + 4;
         content.Text =
-            "Лаунчер хранит выбранные и избранные стратегии и состояние галочки WARP локально в профиле Windows. " +
+            "Лаунчер хранит выбранные и избранные стратегии, имена EXE, порты игр и состояние галочки WARP локально в профиле Windows. " +
             "Лаунчер не отправляет эти настройки или диагностические отчёты разработчику.\n\n" +
             "При нажатии «Проверить обновления» лаунчер запрашивает сведения о последнем релизе у GitHub. " +
             "Если пользователь подтверждает установку, он скачивает архив из GitHub Releases. " +
@@ -673,6 +680,12 @@ internal sealed partial class MainWindow : Form
             "Откройте Omnissiah Breakwall.exe и подтвердите запрос Windows на запуск от имени администратора. " +
             "Нажмите «Настройка стратегий», выберите нужные игры и сервисы, затем вернитесь на главный экран и нажмите «Включить». " +
             "Дождитесь сообщения о запуске и откройте игру или сервис. Пока пользуетесь ими, оставляйте фильтр включённым.");
+        AddInstructionSection(sections, "Мои игры",
+            "Остановите фильтр и откройте «Мои игры». Нажмите «Новая игра», укажите название и выберите EXE самой игры. " +
+            "Введите порты сервера в поля TCP и UDP. Можно указать один протокол. Номера и диапазоны разделяйте запятыми. " +
+            "Отметьте «Включить» и нажмите «Добавить игру». Для изменения записи выберите её в списке и нажмите «Применить». " +
+            "Нажмите «Сохранить». Число на кнопке «Мои игры» показывает количество включённых профилей. " +
+            "Включите фильтр и проверьте подключение в игре. Автоподбор доступен только для встроенных групп.");
         AddInstructionSection(sections, "Выбор стратегии",
             "Начните с основного варианта для нужной игры или сервиса. Ненужные группы можно перевести в «Выключено». " +
             "Если подключение не работает, остановите фильтр, выберите другую стратегию для проблемной группы и включите его снова. " +
@@ -932,6 +945,12 @@ internal sealed partial class MainWindow : Form
                 var value = line.Substring(separator + 1);
                 switch (line.Substring(0, separator))
                 {
+                    case "Game":
+                        var game = CustomGame.Parse(value);
+                        if (customGames.Any(item => string.Equals(item.Executable, game.Executable, StringComparison.OrdinalIgnoreCase)))
+                            throw new ArgumentException("Повторяющийся EXE в strategies.txt.");
+                        customGames.Add(game);
+                        break;
                     case "Darktide": darktideStrategy.Restore(value); break;
                     case "SpaceMarine2": spaceMarineStrategy.Restore(value); break;
                     case "Discord": discordStrategy.Restore(value); break;
@@ -959,6 +978,11 @@ internal sealed partial class MainWindow : Form
         }
         catch (FileNotFoundException) { }
         catch (DirectoryNotFoundException) { }
+        catch (ArgumentException error)
+        {
+            customGames.Clear();
+            ShowPreferencesError("Не удалось прочитать список игр.", error);
+        }
         catch (IOException error) { ShowPreferencesError("Не удалось прочитать сохранённые настройки.", error); }
         catch (UnauthorizedAccessException error) { ShowPreferencesError("Не удалось прочитать сохранённые настройки.", error); }
     }
@@ -968,7 +992,7 @@ internal sealed partial class MainWindow : Form
         WritePreferences();
     }
 
-    private bool WritePreferences()
+    private bool WritePreferences(IEnumerable<CustomGame> games = null)
     {
         var temporary = preferencesPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -988,7 +1012,7 @@ internal sealed partial class MainWindow : Form
                 "WARP=" + useWarp.Checked,
                 "Tray=" + trayMode.Checked,
                 "StartFilter=" + startFilter.Checked
-            });
+            }.Concat((games ?? customGames).Select(game => game.Serialize())));
             if (File.Exists(preferencesPath)) File.Replace(temporary, preferencesPath, null);
             else File.Move(temporary, preferencesPath);
             return true;
@@ -1638,11 +1662,12 @@ internal sealed partial class MainWindow : Form
         var spaceMarine = spaceMarineStrategy.Selected;
         var discord = discordStrategy.Selected;
         var youtube = youtubeStrategy.Selected;
+        var games = customGames.ToArray();
         var withWarp = useWarp.Checked && warp.Installed;
         var warpProfile = withWarp ? warpStrategy.Selected : new StrategySelection<WarpStrategy>(WarpStrategy.None);
         try
         {
-            active = await Task.Run(() => engine.Start(profile, warpProfile, discord, youtube, spaceMarine, cancellation), cancellation);
+            active = await Task.Run(() => engine.Start(profile, warpProfile, discord, youtube, spaceMarine, cancellation, customGames: games), cancellation);
             cancellation.ThrowIfCancellationRequested();
             message.Text = active ? "Фильтр запущен." : "Выберите хотя бы одну стратегию или подключите WARP.";
             if (withWarp)
@@ -1747,6 +1772,7 @@ internal sealed partial class MainWindow : Form
             "Установить v" + availableUpdate.Version.ToString(3);
         var canConfigure = !busy && !sessionActive;
         openStrategies.Enabled = canConfigure;
+        openGames.Enabled = canConfigure && !installingUpdate;
         darktideStrategy.Enabled = canConfigure;
         spaceMarineStrategy.Enabled = canConfigure;
         discordStrategy.Enabled = canConfigure;
